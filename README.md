@@ -9,21 +9,30 @@
 | 用途 | 要求 |
 | --- | --- |
 | 框架 | Peewee **4.2.6**，`pyproject.toml` 固定此版本 |
-| Python | 3.8 或更新版本 |
+| Python | 同步至少 3.8；异步至少 3.9（`asynckb` 要求） |
 | 同步 | 单独安装的金仓 `ksycopg2` 和匹配的 `libkci` 客户端库 |
-| 异步 | 单独安装的 `asynckb` 和 `greenlet` |
+| 异步 | 单独安装的 `asynckb`；Peewee 异步桥接依赖 `greenlet` |
 
-在同一 Python 环境安装 Peewee 4.2.6、所需驱动和本插件。驱动按其发布方说明安装。
+在同一 Python 环境安装框架、所需驱动和本插件。只使用同步功能时：
 
 ```bash
-python -m pip install /path/to/peewee-4.2.6
-# 另行安装 ksycopg2；异步使用者再安装 asynckb、greenlet。
-python -m pip install --no-deps -e /path/to/peewee-kingbase-plugin
-python -c "import peewee; print(peewee.__version__, peewee.__file__)"
-python -c "import peewee_kingbase; print(peewee_kingbase.__file__)"
+python -m pip install 'peewee==4.2.6'
+python -m pip install ksycopg2
+python -m pip install -e /path/to/peewee-kingbase-plugin
+python -c "import peewee, ksycopg2, peewee_kingbase; print(peewee.__version__)"
 ```
 
-`--no-deps` 适用于依赖已单独安装的环境。也可先运行 `python -m pip install 'peewee==4.2.6'` 安装框架。
+`ksycopg2` 也可按[金仓 Python 驱动说明](https://docs.kingbase.com.cn/cn/KES-V9R2C13/application/client_interface/PYTHON/Ksycopg2/python-1/)安装与 Python、系统架构匹配的发行包；若导入时报缺少 `libkci`，按该说明配置客户端库搜索路径。
+
+使用异步功能时，再安装 [`asynckb` 源码](https://github.com/198lma/asynckb)或其匹配的发行包，并安装插件的 `async` 可选依赖：
+
+```bash
+python -m pip install /path/to/asynckb
+python -m pip install -e '/path/to/peewee-kingbase-plugin[async]'
+python -c "import asynckb, greenlet, peewee_kingbase; print(asynckb.__version__)"
+```
+
+`/path/to/asynckb` 是取得源码后的本地目录；如已有发行包，也可将该命令中的路径换成实际包文件。`greenlet` 由插件的 `async` 可选依赖安装，用于 Peewee 异步模型桥接；数据库通信仍由 `asynckb` 完成。
 
 插件依赖不会修改 `peewee.py`、`playhouse/migrate.py`、`playhouse/reflection.py` 或 `playhouse/db_url.py`。已安装的 `playhouse.db_url.connect()` 不会自动认识 `kingbase://`，请使用本包的 URL 入口。
 
