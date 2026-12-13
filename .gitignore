@@ -1,0 +1,18 @@
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.testdeps/
+.venv/
+.env
+.env.*
+*.local
+*.log
+*.db
+.pytest_cache/
+.coverage
+# Keep local execution records outside the public plugin repository.
+/tests/results/
+/*.md
+!/README.md
