@@ -121,12 +121,16 @@ class KingbasePsycopgAdapter(Psycopg2Adapter):
         else:
             params.setdefault('dbname', db.database)
         conn = driver.connect(**params)
-        self.json_type = self.jsonb_type = extras.Json
-        if db._register_unicode:
-            extensions.register_type(extensions.UNICODE, conn)
-            extensions.register_type(extensions.UNICODEARRAY, conn)
-        if db._encoding:
-            conn.set_client_encoding(db._encoding)
+        try:
+            self.json_type = self.jsonb_type = extras.Json
+            if db._register_unicode:
+                extensions.register_type(extensions.UNICODE, conn)
+                extensions.register_type(extensions.UNICODEARRAY, conn)
+            if db._encoding:
+                conn.set_client_encoding(db._encoding)
+        except BaseException:
+            conn.close()
+            raise
         return conn
 
     def is_connection_usable(self, conn):
@@ -266,6 +270,15 @@ def _schema_index_exists(schema, name):
         meta.table_name, meta.schema))
 
 
+def _execute_with_ddl_savepoint(database, operation, safe):
+    # A failed statement aborts a PostgreSQL-wire transaction. Recover it
+    # before the caller checks the catalog for a concurrent safe=True create.
+    if safe and database.in_transaction():
+        with database.savepoint():
+            return operation()
+    return operation()
+
+
 def _create_kingbase_indexes(schema, safe, skip_field_uniques=False):
     """Create indexes once; a UNIQUE constraint covers simple unique fields."""
     meta = schema.model._meta
@@ -279,10 +292,17 @@ def _create_kingbase_indexes(schema, safe, skip_field_uniques=False):
         if safe and catalog_name in existing:
             continue
         try:
-            schema.database.execute(schema._create_index(index, safe=safe))
+            _execute_with_ddl_savepoint(
+                schema.database,
+                lambda: schema.database.execute(
+                    schema._create_index(index, safe=safe)), safe)
         except DatabaseError:
-            if safe and name and _schema_index_exists(schema, name):
-                continue
+            if safe and name:
+                try:
+                    if _schema_index_exists(schema, name):
+                        continue
+                except DatabaseError:
+                    pass  # Preserve the original DDL error.
             raise
         if catalog_name:
             existing.add(catalog_name)
@@ -290,8 +310,14 @@ def _create_kingbase_indexes(schema, safe, skip_field_uniques=False):
 
 def _schema_constraint_exists(schema, name, kind):
     meta = schema.model._meta
-    normalize = getattr(schema.database, '_schema', None)
-    namespace = normalize(meta.schema) if normalize else (meta.schema or 'public')
+    database = schema.database
+    if getattr(database, 'kes_mode', None) == 'oracle':
+        # Oracle's logical PUBLIC owner maps to the physical public catalog.
+        namespace = ('public' if meta.schema is None or
+                     str(meta.schema).lower() == 'public' else meta.schema)
+    else:
+        normalize = getattr(database, '_normalize_schema_name', None)
+        namespace = normalize(meta.schema) if normalize else (meta.schema or 'public')
     cursor = schema.database.execute_sql(
         'SELECT 1 FROM pg_catalog.pg_constraint c '
         'JOIN pg_catalog.pg_class t ON t.oid = c.conrelid '

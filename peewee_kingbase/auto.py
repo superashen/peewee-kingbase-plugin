@@ -29,7 +29,12 @@ class _AutoModelBase(ModelBase):
 
 
 class _DeferredModel(Model, metaclass=_AutoModelBase):
-    pass
+    @classmethod
+    def create_table(cls, *args, **kwargs):
+        # safe=False skips Peewee's table_exists() probe. Resolve before its
+        # schema manager builds DDL so the selected dialect owns the SQL.
+        cls._meta.database._resolve_sync()
+        return super().create_table(*args, **kwargs)
 
 
 def _bound_models(proxy):
@@ -112,11 +117,13 @@ class _DeferredKingbaseDatabase(DatabaseProxy):
                 'Kingbase mode is unknown; connect before compiling SQL, '
                 'or use create_database(..., mode=...) for offline SQL.')
         if not self._async and name in ('safe_create_index',
-                                        'safe_drop_index'):
+                                        'safe_drop_index', 'truncate_table'):
             return getattr(self._resolve_sync(), name)
         if not self._async and name in (
                 'execute', 'execute_sql', 'cursor', 'connection',
-                'create_tables', 'drop_tables', 'bind', 'bind_ctx'):
+                'create_tables', 'drop_tables', 'bind', 'bind_ctx',
+                'table_exists', 'get_tables', 'get_columns', 'get_indexes',
+                'get_primary_keys', 'get_foreign_keys'):
             def call(*args, **kwargs):
                 self._resolve_sync()
                 return getattr(self.obj, name)(*args, **kwargs)

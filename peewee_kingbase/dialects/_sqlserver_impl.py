@@ -13,6 +13,19 @@ from .schema import KingbaseQuotedSchemaManager
 from .shared_sql import KingbaseMergeCompiler, KingbasePgWireJSONMethods
 
 
+def _decode_money(value):
+    """Read numeric sys.money text, including optional locale decoration."""
+    import decimal
+    value = value.strip()
+    negative = value.startswith('(') and value.endswith(')')
+    if negative:
+        value = value[1:-1].strip()
+    value = re.sub(r'^[+\-]?[$￥¥€£]', lambda match: match.group().rstrip('$￥¥€£'), value)
+    value = re.sub(r'[$￥¥€£]$', '', value).replace(',', '').strip()
+    result = decimal.Decimal(value)
+    return -result if negative else result
+
+
 class KingbaseSQLServerCompiler(KingbaseMergeCompiler):
     merge_output_clause = True
     merge_mode = 'SQL Server'
@@ -106,12 +119,17 @@ class KingbaseSQLServerDatabase(PostgresqlDatabase):
             import datetime
             _, extensions, _ = _load_kingbase_driver()
             AsIs, adapt = extensions.AsIs, extensions.adapt
-            converted = (
-                AsIs(adapt(value).getquoted().decode().replace(
-                    '::timestamp', '::datetime2'))
-                if isinstance(value, datetime.datetime) else value
-                for value in params)
-            params = type(params)(converted)
+            def convert(value):
+                if not isinstance(value, datetime.datetime):
+                    return value
+                quoted = adapt(value).getquoted().decode()
+                if quoted.endswith('::timestamp'):
+                    quoted = quoted[:-len('::timestamp')] + '::datetime2'
+                return AsIs(quoted)
+            if isinstance(params, Mapping):
+                params = {key: convert(value) for key, value in params.items()}
+            else:
+                params = type(params)(convert(value) for value in params)
         return super(KingbaseSQLServerDatabase, self).execute_sql(sql, params)
 
     def _initialize_connection(self, conn):
@@ -137,15 +155,18 @@ class KingbaseSQLServerDatabase(PostgresqlDatabase):
             'smallint': lambda value, _: int(value),
             'int': lambda value, _: int(value),
             'bigint': lambda value, _: int(value),
-            'bit': lambda value, _: value not in ('0', 'false', 'f'),
+            'bit': lambda value, _: value.strip().lower() not in (
+                '0', 'false', 'f'),
             'numeric': lambda value, _: decimal.Decimal(value),
-            'money': lambda value, _: decimal.Decimal(value.replace(',', '')),
+            'money': lambda value, _: _decode_money(value),
+            'smallmoney': lambda value, _: _decode_money(value),
             'real': lambda value, _: float(format(float(value), '.7g')),
             'float': lambda value, _: float(value),
             'date': lambda value, _: datetime.date.fromisoformat(value),
             'time': parse_time,
             'datetime': parse_datetime,
             'datetime2': parse_datetime,
+            'smalldatetime': parse_datetime,
             'uniqueidentifier': lambda value, _: uuid.UUID(value),
         }
         cursor = conn.cursor()
@@ -189,7 +210,19 @@ class KingbaseSQLServerDatabase(PostgresqlDatabase):
         return fn.DATEPART(date_part, date_field)
 
     def truncate_date(self, date_part, date_field):
-        base = SQL("CAST('2000-01-01' AS datetime2)")
+        # Milliseconds since year 2000 overflow SQL Server's 32-bit DATEDIFF.
+        # Use a date-local base for milliseconds and a second-local base for
+        # finer parts so both DATEDIFF and DATEADD stay inside 32-bit bounds.
+        unit = date_part.lower()
+        day_start = Cast(Cast(date_field, 'date'), 'datetime2')
+        if unit in ('microsecond', 'nanosecond'):
+            base = fn.DATEADD('second',
+                              fn.DATEDIFF('second', day_start, date_field),
+                              day_start)
+        elif unit == 'millisecond':
+            base = day_start
+        else:
+            base = SQL("CAST('2000-01-01' AS datetime2)")
         return fn.DATEADD(date_part,
                           fn.DATEDIFF(date_part, base, date_field), base)
 
@@ -285,8 +318,16 @@ class KingbaseSQLServerDatabase(PostgresqlDatabase):
                 table = '"%s".%s' % (meta.schema.replace('"', '""'), table)
             self.execute_sql('SET IDENTITY_INSERT %s ON' % table)
             try:
-                cursor = super(KingbaseSQLServerDatabase, self).execute(
-                    query, **context_options)
+                # After a failed INSERT the transaction may reject the OFF
+                # statement. A savepoint restores it before cleanup, while
+                # preserving the original INSERT exception for the caller.
+                if self.in_transaction():
+                    with self.savepoint():
+                        cursor = super(KingbaseSQLServerDatabase, self).execute(
+                            query, **context_options)
+                else:
+                    cursor = super(KingbaseSQLServerDatabase, self).execute(
+                        query, **context_options)
             finally:
                 self.execute_sql('SET IDENTITY_INSERT %s OFF' % table)
         else:

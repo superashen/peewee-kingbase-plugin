@@ -16,6 +16,11 @@ from playhouse.reflection import PostgresqlMetadata
 from playhouse.reflection import UnknownField
 
 
+if postgres_ext is not None:
+    class KingbasePgJSONField(postgres_ext.JSONField):
+        """Distinct generated name for PostgreSQL JSON array elements."""
+
+
 class _KingbaseArrayMetadata(object):
     def _resolve_array_types(self, table, schema, column_types, extra_params,
                              array_columns):
@@ -39,10 +44,13 @@ class _KingbaseArrayMetadata(object):
             if name not in array_columns:
                 continue
             element_type = str(element_type).lower() if element_type else None
-            field_class = _KingbaseCatalogMetadata.column_map.get(
-                element_type, UnknownField)
+            field_class = self.column_map.get(
+                element_type, _KingbaseCatalogMetadata.column_map.get(
+                    element_type, UnknownField))
             if element_type == 'json':
-                field_class = postgres_ext.JSONField
+                field_class = (KingbasePgJSONField if
+                               isinstance(self, KingbaseMySQLMetadata) else
+                               postgres_ext.JSONField)
             elif element_type == 'jsonb':
                 field_class = postgres_ext.BinaryJSONField
             if field_class is UnknownField:
@@ -56,6 +64,9 @@ class _KingbaseArrayMetadata(object):
                     'from playhouse.postgres_ext import ArrayField')
                 if element_type == 'json':
                     self._require_import(
+                        'from peewee_kingbase.playhouse.reflection import '
+                        'KingbasePgJSONField' if
+                        isinstance(self, KingbaseMySQLMetadata) else
                         'from playhouse.postgres_ext import JSONField')
                 elif element_type == 'jsonb':
                     self._require_import(
@@ -161,8 +172,7 @@ class KingbaseMySQLMetadata(_KingbaseCatalogMetadata):
         # to distinguish partial indexes from ordinary single-column indexes;
         # otherwise model generation would recreate a partial index as a full
         # index and silently change its meaning.
-        schema = self.database._normalize_schema_name(schema)
-        return PostgresqlDatabase.get_indexes(self.database, table, schema)
+        return self.database._reflection_indexes(table, schema)
 
 
 class KingbaseSQLServerMetadata(_KingbaseCatalogMetadata):
@@ -179,7 +189,7 @@ class KingbaseSQLServerMetadata(_KingbaseCatalogMetadata):
     def get_column_types(self, table, schema=None):
         column_types, extras = super().get_column_types(table, schema)
         for column in self.database.get_columns(table, schema):
-            if str(column.full_type).lower() == 'varchar(max)':
+            if str(column.full_type).lower() in ('varchar(max)', 'nvarchar(max)'):
                 column_types[column.name] = TextField
         return column_types, extras
 

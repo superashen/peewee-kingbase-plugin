@@ -28,6 +28,8 @@ class KingbaseDataSet(PeeweeDataSet):
                     raise ValueError('DataSet requires a synchronous database')
                 database.connect()
             database = database.obj
+        if getattr(database, '_async', False) or hasattr(database, 'aconnect'):
+            raise ValueError('DataSet requires a synchronous database')
         if not isinstance(database, (KingbaseMySQLDatabase,
                                      KingbaseOracleDatabase,
                                      KingbaseSQLServerDatabase)):

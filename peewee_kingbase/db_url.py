@@ -19,8 +19,12 @@ SYNC_PROBE_KEYS = frozenset((
 
 def _parse(url, mode, pooled):
     parsed = urlsplit(url)
-    if parsed.scheme != 'kingbase':
-        raise ValueError('URL scheme must be kingbase')
+    if parsed.scheme not in ('kingbase', 'kingbase+pool'):
+        raise ValueError('URL scheme must be kingbase or kingbase+pool')
+    if parsed.scheme == 'kingbase+pool':
+        if pooled is False:
+            raise ValueError('kingbase+pool requires pooled=true')
+        pooled = True
     if not parsed.hostname or not parsed.path or parsed.path == '/':
         raise ValueError('Kingbase URL requires a host and database')
     query = parse_qs(parsed.query, keep_blank_values=True)
@@ -44,7 +48,8 @@ def _parse(url, mode, pooled):
         if pooled is not None and pooled != url_pooled:
             raise ValueError('URL pooled option conflicts with pooled argument')
         pooled = url_pooled
-    kwargs = {key: int(values[0]) for key, values in query.items()}
+    kwargs = {key: (float(values[0]) if key == 'stale_timeout'
+                    else int(values[0])) for key, values in query.items()}
     kwargs.update(host=parsed.hostname, port=parsed.port or 54321)
     if parsed.username is not None:
         kwargs['user'] = unquote(parsed.username)
@@ -63,9 +68,8 @@ def _detected(value):
 
 
 def _probe_sync(database, kwargs):
-    from .dialects.base import _preload_kingbase_client_libs
-    _preload_kingbase_client_libs()
-    import ksycopg2
+    from .dialects.base import _load_kingbase_driver
+    ksycopg2, _, _ = _load_kingbase_driver()
     conn = None
     try:
         conn = ksycopg2.connect(dbname=database, **{
@@ -96,7 +100,10 @@ async def _probe_async(database, kwargs):
             'Unsupported asynckb connection option(s): %s' %
             ', '.join(sorted(unknown)))
     validate_async_driver_options(kwargs)
-    import asynckb
+    try:
+        import asynckb
+    except ImportError as exc:
+        raise ImproperlyConfigured('asynckb is required for async use') from exc
     conn = None
     try:
         connect_kwargs = {
@@ -116,6 +123,11 @@ async def _probe_async(database, kwargs):
 def connect(url, *, mode=None, pooled=None, **options):
     database, mode, pooled, kwargs = _parse(url, mode, pooled)
     kwargs.update(options)
+    if not pooled and any(key in kwargs for key in
+                          ('max_connections', 'stale_timeout')):
+        raise ValueError('max_connections and stale_timeout require pooling')
+    if any(key in kwargs for key in ('pool_size', 'pool_min_size')):
+        raise ValueError('pool_size and pool_min_size are async pool options')
     if mode is None:
         mode = _probe_sync(database, kwargs)
     return create_database(database, mode=mode, pooled=pooled, **kwargs)
@@ -126,6 +138,8 @@ async def aconnect(url, *, mode=None, **options):
     if pooled:
         raise ValueError('async databases own their pool; omit pooled=true')
     kwargs.update(options)
+    if any(key in kwargs for key in ('max_connections', 'stale_timeout')):
+        raise ValueError('max_connections and stale_timeout are sync pool options')
     if mode is None:
         mode = await _probe_async(database, kwargs)
     return create_database(database, mode=mode, async_=True, **kwargs)

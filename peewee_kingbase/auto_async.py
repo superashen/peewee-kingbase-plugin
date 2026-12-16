@@ -4,12 +4,15 @@ This module is imported only when the asynchronous class is requested, so
 synchronous users do not need Peewee's optional greenlet bridge.
 """
 
+import asyncio
+
+from peewee import _callable_context_manager
 from playhouse.pwasyncio import AsyncModel, await_
 
 from .auto import _AutoModelBase, _DeferredKingbaseDatabase
 
 
-class _DeferredAsyncAtomic:
+class _DeferredAsyncAtomic(_callable_context_manager):
     def __init__(self, database, method, args, kwargs):
         self.database, self.method = database, method
         self.args, self.kwargs = args, kwargs
@@ -24,9 +27,25 @@ class _DeferredAsyncAtomic:
     async def __aexit__(self, *args):
         return await self._context.__aexit__(*args)
 
+    def __enter__(self):
+        # This path is used by Peewee's synchronous model methods inside
+        # greenlet_spawn(), including AsyncModel.aget_or_create().
+        self.database.connect()
+        self._context = getattr(self.database.obj, self.method)(
+            *self.args, **self.kwargs)
+        return self._context.__enter__()
+
+    def __exit__(self, *args):
+        return self._context.__exit__(*args)
+
 
 class _DeferredAsyncModel(AsyncModel, metaclass=_AutoModelBase):
     """Resolve the proxy before Peewee checks for AsyncDatabaseMixin."""
+
+    @classmethod
+    def create_table(cls, *args, **kwargs):
+        cls._meta.database.connect()
+        return super().create_table(*args, **kwargs)
 
 
 def _async_model_classmethod(name):
@@ -58,6 +77,10 @@ class AsyncKingbaseDatabase(_DeferredKingbaseDatabase):
 
     _async = True
 
+    def __init__(self, database, **kwargs):
+        super().__init__(database, **kwargs)
+        self._async_resolve_lock = asyncio.Lock()
+
     def connect(self):
         # Match AsyncDatabaseMixin: synchronous entry is usable only inside
         # Peewee's greenlet bridge, and mode detection stays asynchronous.
@@ -73,6 +96,13 @@ class AsyncKingbaseDatabase(_DeferredKingbaseDatabase):
     async def __aexit__(self, exc_type, exc_val, exc_tb):
         await self.aclose()
 
+    def __enter__(self):
+        self.connect()
+        return self.obj.__enter__()
+
+    def __exit__(self, *args):
+        return self.obj.__exit__(*args)
+
     @property
     def Model(self):
         try:
@@ -87,13 +117,13 @@ class AsyncKingbaseDatabase(_DeferredKingbaseDatabase):
 
     async def aconnect(self):
         if self.obj is None:
-            # Probe outside the lock; the selected object is installed only
-            # after a successful result. No network I/O occurs in __init__.
-            from .db_url import _probe_async
-            mode = await _probe_async(self.database, self._options)
-            with self._resolve_lock:
+            async with self._async_resolve_lock:
                 if self.obj is None:
-                    self._activate(mode)
+                    from .db_url import _probe_async
+                    mode = await _probe_async(self.database, self._options)
+                    with self._resolve_lock:
+                        if self.obj is None:
+                            self._activate(mode)
         return await self.obj.aconnect()
 
     async def aclose(self):
@@ -129,6 +159,15 @@ class AsyncKingbaseDatabase(_DeferredKingbaseDatabase):
                 await self.aconnect()
                 return await getattr(self.obj, name)(*args, **kwargs)
             return call
+        if name in ('table_exists', 'get_tables', 'get_columns',
+                    'get_indexes', 'get_primary_keys', 'get_foreign_keys'):
+            def call(*args, **kwargs):
+                self.connect()
+                return getattr(self.obj, name)(*args, **kwargs)
+            return call
+        if name == 'truncate_table':
+            self.connect()
+            return self.obj.truncate_table
         return super().__getattr__(name)
 
 

@@ -19,6 +19,7 @@ from peewee_kingbase.dialects import KingbaseMySQLDatabase
 from peewee_kingbase.dialects import KingbaseOracleDatabase
 from peewee_kingbase.dialects import KingbaseSQLServerDatabase
 from peewee_kingbase.playhouse.reflection import KingbaseIntrospector
+from peewee_kingbase.dialects._mode import ModeMismatchError
 
 
 def render_models(database, tables=None, schema=None, include_views=False,
@@ -135,7 +136,10 @@ def main(argv=None):
     database = database_class(
         database_name, host=host, port=int(port), user=user, password=password)
     try:
-        database.connect()
+        try:
+            database.connect()
+        except ModeMismatchError as exc:
+            parser.error(str(exc))
         actual = str(database.execute_sql(
             'SHOW database_mode').fetchone()[0]).lower()
         if actual != args.mode:
@@ -143,7 +147,8 @@ def main(argv=None):
                          (actual, args.mode))
         print(render_models(
             database,
-            tables=args.tables.split(',') if args.tables else None,
+            tables=[table.strip() for table in args.tables.split(',')
+                    if table.strip()] if args.tables else None,
             schema=args.schema,
             include_views=args.include_views,
             field_overrides=overrides,

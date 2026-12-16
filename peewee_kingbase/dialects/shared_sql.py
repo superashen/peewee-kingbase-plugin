@@ -2,8 +2,8 @@
 
 from collections.abc import Iterable, Mapping
 
-from peewee import (Context, Field, Insert, ModelIndex, PostgresqlJSONMethods,
-                    SQL, SelectBase, Value)
+from peewee import (Context, Field, Insert, ModelIndex, Node,
+                    PostgresqlJSONMethods, SQL, SelectBase, Value)
 
 
 class KingbasePgWireJSONMethods(PostgresqlJSONMethods):
@@ -39,6 +39,9 @@ class KingbaseMergeCompiler(Context):
 
     @staticmethod
     def _merge_alias_name(column):
+        if isinstance(column, Field):
+            # A quoted identifier may legitimately contain a dot or quote.
+            return column.column_name
         name = getattr(column, 'column_name', None) or getattr(column, 'name', None) or str(column)
         if '.' in name:
             name = name.rsplit('.', 1)[-1]
@@ -120,8 +123,10 @@ class KingbaseMergeCompiler(Context):
                 alias = self._merge_alias_name(col)
                 value_ctx = self.as_new()
                 converter = col.db_value if isinstance(col, Field) else None
-                value_ctx.sql(Value(value, converter=converter, unpack=False))
-                select_parts.append(''.join(value_ctx._sql) + ' AS "%s"' % alias)
+                value_ctx.sql(value if isinstance(value, Node) else Value(
+                    value, converter=converter, unpack=False))
+                select_parts.append(''.join(value_ctx._sql) + ' AS ' +
+                                    self._quoted_name(alias))
                 row_params.extend(value_ctx._values)
             row_sqls.append('SELECT ' + ', '.join(select_parts) +
                             self.merge_source_suffix)
@@ -130,12 +135,27 @@ class KingbaseMergeCompiler(Context):
         return ' UNION ALL '.join(row_sqls), row_params
 
     def _sql_merge_insert(self, query):
+        query._query_type = (Insert.SIMPLE if isinstance(query._insert, Mapping)
+                             else Insert.MULTI)
+        conflict = query._on_conflict
+        for option in ('_update', '_preserve', '_conflict_where', '_where'):
+            if getattr(conflict, option, None) is not None:
+                raise ValueError('%s MERGE does not support %s with REPLACE.' %
+                                 (self.merge_mode, option[1:]))
         explicit_returning = (getattr(query, '_returning', None) and
                               query._return_cursor)
         if explicit_returning and not self.merge_output_clause:
             raise ValueError('%s MERGE does not support explicit returning().' %
                              self.merge_mode)
+        if not self.merge_output_clause and not query._return_cursor:
+            # Oracle MERGE has no result set. Suppress the implicit PK
+            # RETURNING added by ModelInsert and return its rowcount.
+            query._returning = ()
+            query._as_rowcount = True
         table = query.table
+        if getattr(table, '_meta', None) is None:
+            raise ValueError('%s MERGE requires a Model table.' %
+                             self.merge_mode)
         rows = query._insert
         if isinstance(rows, Mapping):
             rows = [rows]
@@ -186,7 +206,6 @@ class KingbaseMergeCompiler(Context):
             raise ValueError('%s MERGE rewrite requires explicit columns.' %
                              self.merge_mode)
 
-        conflict = getattr(query, '_on_conflict', None)
         target_columns = None
         meta = table._meta
         candidates = self._merge_unique_targets(table)
@@ -236,7 +255,9 @@ class KingbaseMergeCompiler(Context):
         if meta.schema:
             target = self._quoted_name(meta.schema) + '.' + target
         self.literal('MERGE INTO ').literal(target).literal(' t USING (').literal(source_sql).literal(') src ON (')
-        self.literal(' AND '.join('t."%s" = src."%s"' % (name, name)
+        self.literal(' AND '.join('t.%s = src.%s' %
+                                  (self._quoted_name(name),
+                                   self._quoted_name(name))
                                   for name in target_columns))
         self.literal(') ')
         self._values.extend(source_params)
@@ -246,17 +267,21 @@ class KingbaseMergeCompiler(Context):
             alias = self._merge_alias_name(col)
             if alias in blocked:
                 continue
-            updates.append('t."%s" = src."%s"' % (col.column_name, alias))
+            updates.append('t.%s = src.%s' %
+                           (self._quoted_name(col.column_name),
+                            self._quoted_name(alias)))
         if updates:
             self.literal('WHEN MATCHED THEN UPDATE SET ')
             self.literal(', '.join(updates))
             self.literal(' ')
         self.literal('WHEN NOT MATCHED THEN INSERT (')
-        self.literal(', '.join('"%s"' % self._merge_alias_name(col) for col in columns))
+        self.literal(', '.join(self._quoted_name(self._merge_alias_name(col))
+                               for col in columns))
         self.literal(') VALUES (')
-        self.literal(', '.join('src."%s"' % self._merge_alias_name(col) for col in columns))
+        self.literal(', '.join('src.%s' % self._quoted_name(
+            self._merge_alias_name(col)) for col in columns))
         self.literal(')')
-        if explicit_returning:
+        if query._returning and self.merge_output_clause:
             returning = []
             for field in query._returning:
                 if (not isinstance(field, Field) or

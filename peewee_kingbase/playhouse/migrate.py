@@ -4,6 +4,7 @@ from peewee import ForeignKeyField
 from peewee import Index
 from peewee import SQL
 from peewee import Table
+import re
 
 from playhouse.migrate import PostgresqlMigrator
 from playhouse.migrate import SchemaMigrator as PeeweeSchemaMigrator
@@ -64,7 +65,8 @@ class KingbaseSQLServerMigrator(_KingbaseCatalogMigrator):
                 field.name = field.column_name = column_name
             self._alter_table(ctx, table).literal(' ADD ').sql(field.ddl(ctx))
             if any(isinstance(item, SQL) and
-                   'default' in item.sql.lower() for item in
+                   re.match(r'\s*(?:CONSTRAINT\s+(?:"[^"]+"|\w+)\s+)?'
+                            r'DEFAULT\b', item.sql, re.I) for item in
                    (field.constraints or ())):
                 ctx.literal(' WITH VALUES')
             if isinstance(field, ForeignKeyField):

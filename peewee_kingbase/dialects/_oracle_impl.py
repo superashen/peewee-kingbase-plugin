@@ -151,6 +151,12 @@ class KingbaseOracleDatabase(PostgresqlDatabase):
                           str(schema).lower() != 'public' else 'public')
         return _catalog_foreign_keys(self, table, catalog_schema)
 
+    def get_indexes(self, table, schema=None):
+        catalog_schema = ('public' if schema is None or
+                          str(schema).lower() == 'public' else schema)
+        return super(KingbaseOracleDatabase, self).get_indexes(
+            table, catalog_schema)
+
     def get_columns(self, table, schema=None):
         if schema is not None and str(schema).lower() != 'public':
             return super(KingbaseOracleDatabase, self).get_columns(

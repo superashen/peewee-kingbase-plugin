@@ -67,7 +67,8 @@ class KingbaseMySQLDatabase(MySQLDatabase):
     # LAST_INSERT_ID() does not report explicitly supplied primary keys.
     # Kingbase supports RETURNING for both explicit and generated keys.
     # Keep Peewee's MySQL return contract for bulk inserts and SQL generation.
-    # Only simple INSERTs need a private RETURNING clause for reliable keys.
+    # Private RETURNING supplies reliable keys for INSERT and REPLACE while
+    # Peewee retains its usual handling of the result.
     returning_clause = False
     # The PostgreSQL wire driver returns VARBINARY as an encoded string,
     # whereas BYTEA comes back as a memoryview understood by BinaryUUIDField.
@@ -112,6 +113,7 @@ class KingbaseMySQLDatabase(MySQLDatabase):
                 query._query_type in (Insert.SIMPLE, Insert.MULTI) and
                 query._returning is None and not query._as_rowcount and
                 (query._on_conflict is None or
+                 (query._on_conflict._action or '').upper() == 'REPLACE' or
                  query._on_conflict._update or
                  query._on_conflict._preserve) and
                 getattr(query.table, '_meta', None) is not None):
@@ -214,6 +216,10 @@ class KingbaseMySQLDatabase(MySQLDatabase):
             self, table, self._normalize_schema_name(schema))
         return [IndexMetadata(index.name, None, index.columns, index.unique,
                               index.table) for index in indexes]
+
+    def _reflection_indexes(self, table, schema=None):
+        return PostgresqlDatabase.get_indexes(
+            self, table, self._normalize_schema_name(schema))
 
     def get_primary_keys(self, table, schema=None):
         schema = self._normalize_schema_name(schema)

@@ -9,7 +9,7 @@ import json
 
 from peewee import (ImproperlyConfigured, IndexMetadata, OperationalError,
                     logger, unqesc)
-from playhouse.pwasyncio import AsyncDatabaseMixin, AsyncPgAdapter, AsyncPgAtomic
+from playhouse.pwasyncio import AsyncDatabaseMixin, AsyncModel, AsyncPgAdapter, AsyncPgAtomic
 from playhouse.pwasyncio import AsyncPostgresqlConnection
 
 from peewee_kingbase.dialects import (KingbaseMySQLDatabase,
@@ -55,11 +55,11 @@ class _KingbaseConnection(AsyncPostgresqlConnection):
     async def _execute(self, sql, params=None):
         # Peewee's PostgreSQL connection translates SQL without checking the
         # argument count.  Validate before preparing on the driver connection.
-        self._translate_placeholders(sql, params or ())
+        sql = self._translate_placeholders(sql, params or ())
         return await super()._execute(sql, params)
 
     async def execute_iter(self, sql, params=None):
-        self._translate_placeholders(sql, params or ())
+        sql = self._translate_placeholders(sql, params or ())
         return await super().execute_iter(sql, params)
 
 
@@ -104,6 +104,20 @@ class _AsyncKingbaseMixin(AsyncDatabaseMixin):
     # which cannot be passed to the async driver's JSON codec.
     psycopg2_adapter = psycopg3_adapter = AsyncPgAdapter
 
+    @property
+    def Model(self):
+        if not hasattr(self, '_Model'):
+            class Meta:
+                database = self
+                schema_manager_class = self.schema_class
+            self._Model = type('AsyncBaseModel', (AsyncModel,), {'Meta': Meta})
+        return self._Model
+
+    def get_binary_type(self):
+        # asynckb accepts native bytes; the synchronous MySQL dialect's
+        # ksycopg2.Binary wrapper must never cross this driver boundary.
+        return bytes
+
     def __init__(self, database, **kwargs):
         self._connect_timeout = kwargs.pop('connect_timeout', 10)
         super().__init__(database, **kwargs)
@@ -111,6 +125,11 @@ class _AsyncKingbaseMixin(AsyncDatabaseMixin):
     def init(self, database, **kwargs):
         self._connect_timeout = kwargs.pop(
             'connect_timeout', getattr(self, '_connect_timeout', 10))
+        self._pool_size = kwargs.pop('pool_size', getattr(self, '_pool_size', 10))
+        self._pool_min_size = kwargs.pop(
+            'pool_min_size', getattr(self, '_pool_min_size', 1))
+        self._acquire_timeout = kwargs.pop(
+            'acquire_timeout', getattr(self, '_acquire_timeout', None))
         if self.kes_mode == 'mysql' and ('charset' in kwargs or
                                          'use_unicode' in kwargs):
             raise ImproperlyConfigured(
@@ -125,7 +144,7 @@ class _AsyncKingbaseMixin(AsyncDatabaseMixin):
         self._async_isolation_level = isolation
         super().init(database, **kwargs)
 
-    def get_indexes(self, table, schema=None):
+    def _catalog_indexes(self, table, schema=None, include_sql=False):
         # The Kingbase async driver decodes a bound pg_class.relkind CHAR as
         # BYTEA on these instances.  Keep the constant in SQL; bind only the
         # actual identifiers.  This is otherwise Peewee's PostgreSQL query.
@@ -142,12 +161,24 @@ class _AsyncKingbaseMixin(AsyncDatabaseMixin):
                 AND idxs.schemaname = n.nspname)
             WHERE t.relname = %s AND t.relkind = 'r' AND n.nspname = %s
             ORDER BY idx.indisunique DESC, i.relname"""
-        schema = self._schema(schema) if self.kes_mode == 'sqlserver' else (
-            schema or 'public')
+        if self.kes_mode == 'sqlserver':
+            schema = self._schema(schema)
+        elif self.kes_mode == 'oracle':
+            schema = ('public' if schema is None or
+                      str(schema).lower() in ('public', str(self.get_current_user()).lower())
+                      else schema)
+        else:
+            schema = self._normalize_schema_name(schema)
         cursor = self.execute_sql(query, (table, schema))
-        return [IndexMetadata(name, None if self.kes_mode == 'mysql' else sql,
+        return [IndexMetadata(name, sql if include_sql or self.kes_mode != 'mysql' else None,
                               [unqesc(col) for col in columns], unique, table)
                 for name, sql, unique, columns in cursor.fetchall()]
+
+    def get_indexes(self, table, schema=None):
+        return self._catalog_indexes(table, schema)
+
+    def _reflection_indexes(self, table, schema=None):
+        return self._catalog_indexes(table, schema, include_sql=True)
 
     async def _init_connection(self, conn):
         if self.kes_mode == 'sqlserver':

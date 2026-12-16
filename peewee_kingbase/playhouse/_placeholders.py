@@ -37,10 +37,13 @@ def translate_placeholders(sql, params=None, kes_mode=None):
         if char in ("'", '"', '`'):
             start = index
             quote = char
-            # Backslash-escaped quotes occur in MySQL-compatible raw SQL;
-            # treating them as quoted content is safer than rewriting a
-            # literal %s as a bound placeholder.
-            escaped = quote == "'"
+            # Standard SQL strings use doubled quotes. Backslash escaping is
+            # explicit in E'...' and in MySQL-compatible string syntax.
+            escaped = quote == "'" and (
+                kes_mode == 'mysql' or
+                (start > 0 and sql[start - 1] in 'eE' and
+                 (start == 1 or not (sql[start - 2].isalnum() or
+                                     sql[start - 2] == '_'))))
             index += 1
             while index < length:
                 if escaped and sql[index] == '\\':
@@ -108,7 +111,7 @@ def translate_placeholders(sql, params=None, kes_mode=None):
                 continue
 
         if sql.startswith('%%', index):
-            output.append('%%')
+            output.append('%')
             index += 2
         elif sql.startswith('%s', index):
             count += 1

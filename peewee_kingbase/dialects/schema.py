@@ -18,6 +18,7 @@ from peewee import sort_models
 from .base import _catalog_foreign_key_name
 from .base import _catalog_identifier
 from .base import _create_kingbase_indexes
+from .base import _execute_with_ddl_savepoint
 from .base import _schema_constraint_exists
 
 
@@ -87,10 +88,15 @@ class KingbaseDeferredSchemaManager(SchemaManager):
                 continue
             sql = self._unique_constraint_sql(table, name, field.column_name)
             try:
-                self.database.execute_sql(sql)
+                _execute_with_ddl_savepoint(
+                    self.database, lambda: self.database.execute_sql(sql), safe)
             except DatabaseError:
-                if safe and _schema_constraint_exists(self, name, 'u'):
-                    continue
+                if safe:
+                    try:
+                        if _schema_constraint_exists(self, name, 'u'):
+                            continue
+                    except DatabaseError:
+                        pass  # Preserve the original DDL error.
                 raise
 
     def create_deferred_foreign_keys(self, safe=True):
@@ -99,10 +105,15 @@ class KingbaseDeferredSchemaManager(SchemaManager):
             if safe and _schema_constraint_exists(self, name, 'f'):
                 continue
             try:
-                self.create_foreign_key(field)
+                _execute_with_ddl_savepoint(
+                    self.database, lambda: self.create_foreign_key(field), safe)
             except DatabaseError:
-                if safe and _schema_constraint_exists(self, name, 'f'):
-                    continue
+                if safe:
+                    try:
+                        if _schema_constraint_exists(self, name, 'f'):
+                            continue
+                    except DatabaseError:
+                        pass  # Preserve the original DDL error.
                 raise
 
     def create_indexes(self, safe=True, skip_field_uniques=False):
@@ -121,10 +132,12 @@ class KingbaseQuotedSchemaManager(KingbaseDeferredSchemaManager):
 
     def _unique_constraint_sql(self, table, name, column):
         meta = self.model._meta
-        table_sql = ('"%s"."%s"' % (meta.schema, table) if meta.schema
-                     else '"%s"' % table)
-        return 'ALTER TABLE %s ADD CONSTRAINT "%s" UNIQUE ("%s")' % (
-            table_sql, name, column)
+        def quote(value):
+            return '"%s"' % str(value).replace('"', '""')
+        table_sql = ((quote(meta.schema) + '.') if meta.schema else '')
+        table_sql += quote(table)
+        return 'ALTER TABLE %s ADD CONSTRAINT %s UNIQUE (%s)' % (
+            table_sql, quote(name), quote(column))
 
 
 def create_kingbase_tables(database, models, options):
