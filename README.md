@@ -24,15 +24,17 @@ python -c "import peewee, ksycopg2, peewee_kingbase; print(peewee.__version__)"
 
 `ksycopg2` 也可按[金仓 Python 驱动说明](https://docs.kingbase.com.cn/cn/KES-V9R2C13/application/client_interface/PYTHON/Ksycopg2/python-1/)安装与 Python、系统架构匹配的发行包；若导入时报缺少 `libkci`，按该说明配置客户端库搜索路径。
 
-使用异步功能时，再安装 [`asynckb` 源码](https://github.com/198lma/asynckb)或其匹配的发行包，并安装插件的 `async` 可选依赖：
+使用异步功能时，安装 [`asynckb` 源码](https://github.com/198lma/asynckb)。当前对照的公开源码提交为 [`747d17c`](https://github.com/198lma/asynckb/commit/747d17c0241da42fe3398bd0ec6d27602022986d)，包内版本号为 `0.31.0.post12`；版本号相同不代表源码提交相同，因此安装命令固定提交号：
 
 ```bash
-python -m pip install /path/to/asynckb
+python -m pip install 'git+https://github.com/198lma/asynckb.git@747d17c0241da42fe3398bd0ec6d27602022986d'
 python -m pip install -e '/path/to/peewee-kingbase-plugin[async]'
 python -c "import asynckb, greenlet, peewee_kingbase; print(asynckb.__version__)"
 ```
 
-`/path/to/asynckb` 是取得源码后的本地目录；如已有发行包，也可将该命令中的路径换成实际包文件。`greenlet` 由插件的 `async` 可选依赖安装，用于 Peewee 异步模型桥接；数据库通信仍由 `asynckb` 完成。
+也可将第一条命令换成 `python -m pip install /path/to/asynckb`，安装已检出的对应源码。该公开提交尚不包含本地验证的空闲断线后池名额归还补丁，因此不能据此承诺该断线边界已修复。`greenlet` 由插件的 `async` 可选依赖安装，用于 Peewee 异步模型桥接；数据库通信仍由 `asynckb` 完成。
+
+以下连接示例从 `KINGBASE_USER`、`KINGBASE_PASSWORD` 环境变量读取账号和密码；实例地址、端口和库名按实际部署替换。公开仓库可通过上述 HTTPS 地址获取驱动源码，数据库认证仍需使用目标实例的有效账号。
 
 插件依赖不会修改 `peewee.py`、`playhouse/migrate.py`、`playhouse/reflection.py` 或 `playhouse/db_url.py`。默认使用本包的 URL 入口；如需通过原生 `playhouse.db_url.connect()` 打开金仓 URL，可由应用显式调用 `peewee_kingbase.db_url.register_database()` 注册。
 
@@ -41,11 +43,13 @@ python -c "import asynckb, greenlet, peewee_kingbase; print(asynckb.__version__)
 ## 同步连接与模型
 
 ```python
+import os
 from peewee import AutoField, TextField
 from peewee_kingbase import create_database
 
 db = create_database('appdb', mode='mysql', host='127.0.0.1', port=54323,
-                     user='app_user', password='从安全配置读取')
+                     user=os.environ['KINGBASE_USER'],
+                     password=os.environ['KINGBASE_PASSWORD'])
 
 class Item(db.Model):
     id = AutoField()
@@ -66,13 +70,16 @@ finally:
 也可使用与 Peewee 数据库类相同的构造方式，省略模式并在首次连接时自动识别：
 
 ```python
+import os
 from peewee_kingbase import KingbaseDatabase, PooledKingbaseDatabase
 
 db = KingbaseDatabase('appdb', host='127.0.0.1', port=54323,
-                      user='app_user', password='从安全配置读取')
+                      user=os.environ['KINGBASE_USER'],
+                      password=os.environ['KINGBASE_PASSWORD'])
 pool = PooledKingbaseDatabase('appdb', max_connections=10,
                               host='127.0.0.1', port=54323,
-                              user='app_user', password='从安全配置读取')
+                              user=os.environ['KINGBASE_USER'],
+                              password=os.environ['KINGBASE_PASSWORD'])
 db.connect()  # 同步探测实例模式；随后模型查询与建表按该模式执行。
 ```
 
@@ -87,12 +94,14 @@ db.connect()  # 同步探测实例模式；随后模型查询与建表按该模�
 异步模型使用 Peewee `playhouse.pwasyncio` 的模型桥接与事务栈：
 
 ```python
+import os
 from peewee import IntegerField, TextField
 from peewee_kingbase import create_database
 
 db = create_database('appdb', mode='oracle', async_=True, pool_size=10,
                      host='127.0.0.1', port=54324,
-                     user='app_user', password='从安全配置读取')
+                     user=os.environ['KINGBASE_USER'],
+                     password=os.environ['KINGBASE_PASSWORD'])
 
 class Item(db.Model):
     id = IntegerField(primary_key=True)
@@ -114,11 +123,16 @@ async def example():
 异步通用类也保留 Peewee 的 `aconnect()`、模型方法和事务调用方式：
 
 ```python
+import os
 from peewee_kingbase import AsyncKingbaseDatabase
 
 adb = AsyncKingbaseDatabase('appdb', host='127.0.0.1', port=54324,
-                            user='app_user', password='从安全配置读取')
-await adb.aconnect()  # 首次 await 时探测；构造阶段不进行网络操作。
+                            user=os.environ['KINGBASE_USER'],
+                            password=os.environ['KINGBASE_PASSWORD'])
+
+async def connect_example():
+    await adb.aconnect()  # 首次 await 时探测；构造阶段不进行网络操作。
+    await adb.close_pool()
 ```
 
 异步通用类同样支持显式 `mode=` 以便离线编译 SQL。未指定模式时，首次 `aconnect()`、异步模型操作、`async with adb.atomic()` 或 `iterate()` 会先完成探测，探测失败则保持未解析状态。
@@ -140,6 +154,8 @@ from peewee_kingbase.reflection import Introspector, generate_models
 from peewee_kingbase.dataset import DataSet
 from peewee_kingbase.db_url import connect as connect_url
 from peewee_kingbase.db_url import aconnect as aconnect_url
+from urllib.parse import quote
+import os
 
 migrator = SchemaMigrator.from_database(db)
 migrate(migrator.add_column('item', 'note', TextField(null=True)))
@@ -149,7 +165,10 @@ metadata = Introspector.from_database(db).introspect()
 models = generate_models(db)
 dataset = DataSet(db)  # 也支持 DataSet(url) 和 DataSet(url=url)。
 
-db2 = connect_url('kingbase://app_user:secret@127.0.0.1:54324/appdb?mode=oracle')
+user = quote(os.environ['KINGBASE_USER'], safe='')
+password = quote(os.environ['KINGBASE_PASSWORD'], safe='')
+url = f'kingbase://{user}:{password}@127.0.0.1:54324/appdb?mode=oracle'
+db2 = connect_url(url)
 # 未写 mode 时，URL 入口临时建连并读取 SHOW database_mode 后选择方言。
 # 异步应用使用 await aconnect_url(url)。
 ```
@@ -157,12 +176,18 @@ db2 = connect_url('kingbase://app_user:secret@127.0.0.1:54324/appdb?mode=oracle'
 如需沿用 Peewee 原生的同步 URL 工厂，在应用启动时显式注册一次：
 
 ```python
+import os
+from urllib.parse import quote
 from playhouse.db_url import connect
 from peewee_kingbase.db_url import register_database
 
 register_database()  # 注册 kingbase:// 和 kingbase+pool://；重复调用安全。
-db = connect('kingbase://app_user:secret@127.0.0.1:54324/appdb?mode=oracle')
-pool = connect('kingbase+pool://app_user:secret@127.0.0.1:54324/appdb?mode=oracle&max_connections=10')
+user = quote(os.environ['KINGBASE_USER'], safe='')
+password = quote(os.environ['KINGBASE_PASSWORD'], safe='')
+url = f'kingbase://{user}:{password}@127.0.0.1:54324/appdb?mode=oracle'
+db = connect(url, unquote_user=True, unquote_password=True)
+pool_url = url.replace('kingbase://', 'kingbase+pool://', 1) + '&max_connections=10'
+pool = connect(pool_url, unquote_user=True, unquote_password=True)
 ```
 
 原生工厂也接受 `kingbase://...?pooled=true`；未写 `mode` 时返回延迟识别模式的数据库对象，首次建连时探测。注册只影响当前进程，若 scheme 已被其他代码占用会报错，不静默覆盖；明确需要替换时才传 `replace=True`。URL 用户名或密码经过百分号编码时，原生 `connect()` 需传 `unquote_user=True, unquote_password=True`。异步 URL 继续使用插件的 `await aconnect_url(url)`。
