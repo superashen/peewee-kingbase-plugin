@@ -10,6 +10,13 @@ class ModeDetectionError(RuntimeError):
     """A short-lived probe could not determine the instance dialect."""
 
 
+SYNC_PROBE_KEYS = frozenset((
+    'host', 'hostaddr', 'port', 'user', 'password', 'passfile',
+    'service', 'connect_timeout', 'sslmode', 'sslcert', 'sslkey',
+    'sslrootcert', 'options', 'application_name', 'target_session_attrs',
+))
+
+
 def _parse(url, mode, pooled):
     parsed = urlsplit(url)
     if parsed.scheme != 'kingbase':
@@ -63,7 +70,7 @@ def _probe_sync(database, kwargs):
     try:
         conn = ksycopg2.connect(dbname=database, **{
             key: value for key, value in kwargs.items()
-            if key in ('host', 'port', 'user', 'password')})
+            if key in SYNC_PROBE_KEYS and value is not None})
         cursor = conn.cursor()
         try:
             cursor.execute('SHOW database_mode')
@@ -78,12 +85,26 @@ def _probe_sync(database, kwargs):
 
 
 async def _probe_async(database, kwargs):
+    from peewee import ImproperlyConfigured
+    from .playhouse.asyncio import (ASYNCKB_CONNECT_KEYS,
+                                   validate_async_driver_options)
+    controls = {'connect_timeout', 'pool_size', 'pool_min_size',
+                'acquire_timeout', 'isolation_level'}
+    unknown = set(kwargs) - ASYNCKB_CONNECT_KEYS - controls
+    if unknown:
+        raise ImproperlyConfigured(
+            'Unsupported asynckb connection option(s): %s' %
+            ', '.join(sorted(unknown)))
+    validate_async_driver_options(kwargs)
     import asynckb
     conn = None
     try:
-        conn = await asynckb.connect(database=database, **{
+        connect_kwargs = {
             key: value for key, value in kwargs.items()
-            if key in ('host', 'port', 'user', 'password')})
+            if key in ASYNCKB_CONNECT_KEYS and value is not None}
+        if kwargs.get('connect_timeout') is not None:
+            connect_kwargs['timeout'] = kwargs['connect_timeout']
+        conn = await asynckb.connect(database=database, **connect_kwargs)
         return _detected(await conn.fetchval('SHOW database_mode'))
     except Exception as exc:
         raise ModeDetectionError('could not detect Kingbase instance mode') from exc
@@ -110,4 +131,44 @@ async def aconnect(url, *, mode=None, **options):
     return create_database(database, mode=mode, async_=True, **kwargs)
 
 
-__all__ = ['connect', 'aconnect', 'ModeDetectionError', 'ModeMismatchError']
+def _native_sync_factory(database, **options):
+    """Constructor called by Peewee's synchronous db_url.connect()."""
+    from .auto import KingbaseDatabase, PooledKingbaseDatabase
+    pooled = options.pop('pooled', False)
+    if not isinstance(pooled, bool):
+        raise ValueError('pooled must be true or false')
+    cls = PooledKingbaseDatabase if pooled else KingbaseDatabase
+    return cls(database, **options)
+
+
+def _native_pool_factory(database, **options):
+    from .auto import PooledKingbaseDatabase
+    pooled = options.pop('pooled', True)
+    if pooled is not True:
+        raise ValueError('kingbase+pool requires pooled=true')
+    return PooledKingbaseDatabase(database, **options)
+
+
+def register_database(*, replace=False):
+    """Opt in to Peewee's native synchronous URL factory.
+
+    Peewee's URL registry is process-global, so merely importing this plugin
+    must not change it. Existing registrations are never replaced silently.
+    The plugin's async aconnect() remains the asynchronous URL entrypoint.
+    """
+    from playhouse import db_url as peewee_db_url
+    entries = {'kingbase': _native_sync_factory,
+               'kingbase+pool': _native_pool_factory}
+    if not replace:
+        conflicts = [name for name, factory in entries.items()
+                     if name in peewee_db_url.schemes and
+                     peewee_db_url.schemes[name] is not factory]
+        if conflicts:
+            raise ValueError('URL scheme already registered: %s' %
+                             ', '.join(conflicts))
+    for name, factory in entries.items():
+        peewee_db_url.register_database(factory, name)
+
+
+__all__ = ['connect', 'aconnect', 'register_database',
+           'ModeDetectionError', 'ModeMismatchError']

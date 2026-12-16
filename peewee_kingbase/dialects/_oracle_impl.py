@@ -57,23 +57,27 @@ class KingbaseOracleDatabase(PostgresqlDatabase):
             return source, False
         return Join(lhs, rhs, source.join_type, on, alias=source._alias), True
 
-    def execute(self, query, **context_options):
+    def _prepare_nullable_inner_join(self, query):
         if isinstance(query, SelectBase) and getattr(query, '_from_list', None):
             sources = [self._guard_nullable_inner_join(source)
                        for source in query._from_list]
             if any(changed for _, changed in sources):
                 # V9R2C16 can return NULL-key rows from an INNER JOIN.
-                # Add the logically implied guard only to the executed clone;
-                # callers' query and its SQL representation remain untouched.
+                # Add the logically implied guard only to a compiled clone;
+                # the caller's query remains untouched.
                 query = query.clone()
                 query._from_list = [source for source, _ in sources]
+        return query
+
+    def execute(self, query, **context_options):
+        query = self._prepare_nullable_inner_join(query)
         cursor = super(KingbaseOracleDatabase, self).execute(
             query, **context_options)
         return cursor
 
     def create_tables(self, models, **options):
-        for model in sort_models(models):
-            self.schema_class(model, database=self).create_all(**options)
+        from .schema import create_kingbase_tables
+        create_kingbase_tables(self, models, options)
 
     def _normalize_schema_name(self, schema=None):
         # Peewee models commonly use the underlying PostgreSQL namespace

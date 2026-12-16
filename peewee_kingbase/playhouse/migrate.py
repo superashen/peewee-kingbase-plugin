@@ -6,7 +6,7 @@ from peewee import SQL
 from peewee import Table
 
 from playhouse.migrate import PostgresqlMigrator
-from playhouse.migrate import SchemaMigrator
+from playhouse.migrate import SchemaMigrator as PeeweeSchemaMigrator
 from playhouse.migrate import make_index_name
 from playhouse.migrate import operation
 
@@ -34,7 +34,7 @@ class _KingbaseCatalogMigrator(PostgresqlMigrator):
     @operation
     def rename_table(self, old_name, new_name):
         # Do not attempt to rename a PostgreSQL sequence with the table.
-        return SchemaMigrator.rename_table(
+        return PeeweeSchemaMigrator.rename_table(
             self, old_name, new_name, with_context=True)
 
 
@@ -74,7 +74,7 @@ class KingbaseSQLServerMigrator(_KingbaseCatalogMigrator):
         return ctx
 
 
-class KingbaseSchemaMigrator(SchemaMigrator):
+class KingbaseSchemaMigrator(PeeweeSchemaMigrator):
     """Compatibility alias for callers of the previous Kingbase entrypoint."""
 
     @classmethod
@@ -84,6 +84,13 @@ class KingbaseSchemaMigrator(SchemaMigrator):
 
 def migrator_for(database):
     """Select a migration implementation without modifying Playhouse dispatch."""
+    from peewee import Proxy
+    if isinstance(database, Proxy):
+        if database.obj is None:
+            if getattr(database, '_async', False):
+                raise TypeError('await aconnect() before async migration')
+            database.connect()
+        database = database.obj
     from peewee_kingbase.dialects import (
         KingbaseMySQLDatabase, KingbaseOracleDatabase,
         KingbaseSQLServerDatabase)
@@ -97,5 +104,24 @@ def migrator_for(database):
     raise TypeError('migrator_for requires a KingbaseES database')
 
 
-__all__ = ['KingbaseMySQLMigrator', 'KingbaseSQLServerMigrator',
-           'KingbaseSchemaMigrator', 'migrator_for']
+class KingbaseMigrator(KingbaseSchemaMigrator):
+    """Peewee-style constructor returning the selected mode migrator.
+
+    Dialect-specific migrators retain their own classes and methods; this
+    constructor is a dispatch entrypoint, not another DDL implementation.
+    """
+
+    def __new__(cls, database):
+        if cls is KingbaseMigrator:
+            return migrator_for(database)
+        return super().__new__(cls)
+
+
+# Keep Peewee's tool name and from_database() call while routing through the
+# plugin's mode-specific migrators. The old name remains a compatibility alias.
+SchemaMigrator = KingbaseSchemaMigrator
+
+
+__all__ = ['KingbaseMigrator', 'KingbaseMySQLMigrator',
+           'KingbaseSQLServerMigrator',
+           'KingbaseSchemaMigrator', 'SchemaMigrator', 'migrator_for']

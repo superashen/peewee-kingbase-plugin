@@ -29,4 +29,16 @@ def create_database(database, *, mode, async_=False, pooled=False, **kwargs):
         database, **kwargs)
 
 
-__all__ = ['create_database']
+from .auto import (KingbaseDatabase, ModeNotResolvedError,
+                   PooledKingbaseDatabase)
+
+
+def __getattr__(name):
+    if name == 'AsyncKingbaseDatabase':
+        from .auto_async import AsyncKingbaseDatabase
+        return AsyncKingbaseDatabase
+    raise AttributeError(name)
+
+__all__ = ['create_database', 'KingbaseDatabase',
+           'PooledKingbaseDatabase', 'AsyncKingbaseDatabase',
+           'ModeNotResolvedError']

@@ -10,7 +10,7 @@ from playhouse import postgres_ext
 from peewee_kingbase.dialects import KingbaseMySQLDatabase
 from peewee_kingbase.dialects import KingbaseOracleDatabase
 from peewee_kingbase.dialects import KingbaseSQLServerDatabase
-from playhouse.reflection import Introspector
+from playhouse.reflection import Introspector as PeeweeIntrospector
 from playhouse.reflection import Metadata
 from playhouse.reflection import PostgresqlMetadata
 from playhouse.reflection import UnknownField
@@ -206,7 +206,7 @@ class KingbaseOracleMetadata(_KingbaseArrayMetadata, PostgresqlMetadata):
         return column_types, extra_params
 
 
-class KingbaseIntrospector(Introspector):
+class KingbaseIntrospector(PeeweeIntrospector):
     """Select the Kingbase catalog mapper and apply explicit field intent."""
 
     def __init__(self, metadata, schema=None, field_overrides=None):
@@ -232,7 +232,11 @@ class KingbaseIntrospector(Introspector):
     def from_database(cls, database, schema=None, field_overrides=None):
         if isinstance(database, Proxy):
             if database.obj is None:
-                raise ValueError('Cannot introspect an uninitialized Proxy.')
+                if getattr(database, '_async', False):
+                    raise ValueError('await aconnect() before async introspection')
+                if not hasattr(database, 'connect'):
+                    raise ValueError('Cannot introspect an uninitialized Proxy.')
+                database.connect()
             database = database.obj
         if isinstance(database, KingbaseMySQLDatabase):
             metadata = KingbaseMySQLMetadata(database)
@@ -412,4 +416,7 @@ def generate_models(database, schema=None, **options):
     ).generate_models(**options)
 
 
-__all__ = ['KingbaseIntrospector', 'generate_models', 'introspect']
+Introspector = KingbaseIntrospector
+
+
+__all__ = ['KingbaseIntrospector', 'Introspector', 'generate_models', 'introspect']

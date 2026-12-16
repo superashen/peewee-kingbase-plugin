@@ -14,6 +14,7 @@ from .shared_sql import KingbaseMergeCompiler, KingbasePgWireJSONMethods
 
 
 class KingbaseSQLServerCompiler(KingbaseMergeCompiler):
+    merge_output_clause = True
     merge_mode = 'SQL Server'
     # This mode supports constant SELECT without Oracle's DUAL table.
     merge_source_suffix = ''
@@ -255,8 +256,8 @@ class KingbaseSQLServerDatabase(PostgresqlDatabase):
                 in cursor.fetchall()]
 
     def create_tables(self, models, **options):
-        for model in sort_models(models):
-            self.schema_class(model, database=self).create_all(**options)
+        from .schema import create_kingbase_tables
+        create_kingbase_tables(self, models, options)
 
     def execute(self, query, **context_options):
         # SQL Server IDENTITY normally rejects an explicitly supplied key.
@@ -271,10 +272,17 @@ class KingbaseSQLServerDatabase(PostgresqlDatabase):
         elif pk and isinstance(query._insert, Mapping):
             explicit_pk = any(getattr(column, 'column_name', column) ==
                               pk.column_name for column in query._insert)
+        elif (pk and isinstance(query._insert, (list, tuple)) and query._insert and
+              isinstance(query._insert[0], Mapping)):
+            explicit_pk = any(getattr(column, 'column_name', column) ==
+                              pk.column_name for column in query._insert[0])
         else:
             explicit_pk = False
         if explicit_pk and getattr(pk, 'auto_increment', False):
-            table = '"%s"' % query.table._meta.table_name.replace('"', '""')
+            meta = query.table._meta
+            table = '"%s"' % meta.table_name.replace('"', '""')
+            if meta.schema:
+                table = '"%s".%s' % (meta.schema.replace('"', '""'), table)
             self.execute_sql('SET IDENTITY_INSERT %s ON' % table)
             try:
                 cursor = super(KingbaseSQLServerDatabase, self).execute(

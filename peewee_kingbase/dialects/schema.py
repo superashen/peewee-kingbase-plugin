@@ -13,6 +13,7 @@ from peewee import NodeList
 from peewee import SQL
 from peewee import SchemaManager
 from peewee import ensure_tuple
+from peewee import sort_models
 
 from .base import _catalog_foreign_key_name
 from .base import _catalog_identifier
@@ -124,3 +125,21 @@ class KingbaseQuotedSchemaManager(KingbaseDeferredSchemaManager):
                      else '"%s"' % table)
         return 'ALTER TABLE %s ADD CONSTRAINT "%s" UNIQUE ("%s")' % (
             table_sql, name, column)
+
+
+def create_kingbase_tables(database, models, options):
+    """Keep Peewee's Model.create_table hook while selecting dialect DDL.
+
+    Plain ``Meta.database`` models start with Peewee's neutral SchemaManager.
+    Use the dialect manager for this call, then restore the model's original
+    manager. Application-provided managers and create_table overrides remain
+    in control, as they are with Peewee's Database.create_tables().
+    """
+    for model in sort_models(models):
+        original = model._schema
+        if type(original) is SchemaManager:
+            model._schema = database.schema_class(model, database=database)
+        try:
+            model.create_table(**options)
+        finally:
+            model._schema = original

@@ -1,7 +1,7 @@
 """DataSet integration using Kingbase reflection and Peewee migration dispatch."""
 
-from peewee import Model
-from playhouse.dataset import DataSet
+from peewee import Model, Proxy
+from playhouse.dataset import DataSet as PeeweeDataSet
 from peewee_kingbase.dialects import KingbaseMySQLDatabase
 from peewee_kingbase.dialects import KingbaseOracleDatabase
 from peewee_kingbase.dialects import KingbaseSQLServerDatabase
@@ -9,8 +9,25 @@ from peewee_kingbase.playhouse.reflection import KingbaseIntrospector
 from peewee_kingbase.playhouse.migrate import migrator_for
 
 
-class KingbaseDataSet(DataSet):
-    def __init__(self, database, include_views=False, **kwargs):
+class KingbaseDataSet(PeeweeDataSet):
+    def __init__(self, url=None, include_views=False, *, database=None,
+                 **kwargs):
+        # Peewee accepts a Database object or URL; retain database= for users
+        # of the original plugin entrypoint.
+        if database is not None:
+            if url is not None:
+                raise TypeError('specify either url or database, not both')
+            url = database
+        if isinstance(url, str):
+            from peewee_kingbase.db_url import connect
+            url = connect(url)
+        database = url
+        if isinstance(database, Proxy):
+            if database.obj is None:
+                if getattr(database, '_async', False):
+                    raise ValueError('DataSet requires a synchronous database')
+                database.connect()
+            database = database.obj
         if not isinstance(database, (KingbaseMySQLDatabase,
                                      KingbaseOracleDatabase,
                                      KingbaseSQLServerDatabase)):
@@ -37,4 +54,7 @@ class KingbaseDataSet(DataSet):
         self._import_formats = self.get_import_formats()
 
 
-__all__ = ['KingbaseDataSet']
+DataSet = KingbaseDataSet
+
+
+__all__ = ['KingbaseDataSet', 'DataSet']

@@ -15,10 +15,10 @@ from peewee import IntegerField, TextField
 from playhouse.migrate import migrate
 
 from peewee_kingbase import create_database
-from peewee_kingbase.dataset import KingbaseDataSet
+from peewee_kingbase.dataset import DataSet, KingbaseDataSet
 from peewee_kingbase.db_url import ModeMismatchError, aconnect, connect
-from peewee_kingbase.migrate import migrator_for
-from peewee_kingbase.reflection import generate_models, introspect
+from peewee_kingbase.migrate import SchemaMigrator, migrator_for
+from peewee_kingbase.reflection import Introspector, generate_models, introspect
 from peewee_kingbase.playhouse.pwiz import render_models
 
 
@@ -58,11 +58,14 @@ def sync_case(mode):
         db.create_tables([Item])
         Item.create(id=1, name='one')
         assert Item.get_by_id(1).name == 'one'
-        migrate(migrator_for(db).add_column(name, 'note',
-                                            TextField(null=True)))
+        migrator = SchemaMigrator.from_database(db)
+        assert type(migrator) is type(migrator_for(db))
+        migrate(migrator.add_column(name, 'note', TextField(null=True)))
         assert name in introspect(db).model_names
+        assert name in Introspector.from_database(db).introspect().model_names
         assert name in generate_models(db)
         assert KingbaseDataSet(db)._migrator is not None
+        assert DataSet(db)._migrator is not None
         assert 'from peewee_kingbase.dialects import' in render_models(
             db, tables=[name])
     finally:
@@ -73,6 +76,16 @@ def sync_case(mode):
                 db.close()
 
     url = url_for(database, options)
+    dataset = DataSet(url=url + '?mode=' + mode)
+    try:
+        assert dataset._database.kes_mode == mode
+    finally:
+        dataset.close()
+    inferred = DataSet(url)
+    try:
+        assert inferred._database.kes_mode == mode
+    finally:
+        inferred.close()
     for suffix in ('?mode=' + mode, '', '?mode=' + mode + '&pooled=true'):
         pooled = 'pooled=true' in suffix
         udb = connect(url + suffix, **({'max_connections': 2} if pooled else {}))

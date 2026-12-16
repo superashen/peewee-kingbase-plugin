@@ -35,7 +35,17 @@ class ModeValidationMixin:
             super()._initialize_connection(conn)
         except BaseException:
             if cursor is not None:
-                cursor.close()
-            conn.close()
-            self._state.reset()
+                try:
+                    cursor.close()
+                except Exception:
+                    pass
+            try:
+                if hasattr(self, '_in_use'):
+                    # PooledDatabase registers the connection before calling
+                    # _initialize_connection. Discard its checked-out slot.
+                    self._close(conn, close_conn=True)
+                else:
+                    conn.close()
+            finally:
+                self._state.reset()
             raise

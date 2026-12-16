@@ -1,5 +1,5 @@
 """Public DataSet entrypoint."""
 
-from .playhouse.dataset import KingbaseDataSet
+from .playhouse.dataset import DataSet, KingbaseDataSet
 
-__all__ = ['KingbaseDataSet']
+__all__ = ['DataSet', 'KingbaseDataSet']

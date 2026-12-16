@@ -1,8 +1,9 @@
 """Shared quoted-mode MERGE and PostgreSQL-wire JSONB behavior."""
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 
-from peewee import Context, Field, Insert, ModelIndex, PostgresqlJSONMethods, Value
+from peewee import (Context, Field, Insert, ModelIndex, PostgresqlJSONMethods,
+                    SQL, SelectBase, Value)
 
 
 class KingbasePgWireJSONMethods(PostgresqlJSONMethods):
@@ -23,6 +24,7 @@ class KingbaseMergeCompiler(Context):
 
     merge_mode = 'KingbaseES'
     merge_source_suffix = ' FROM DUAL'
+    merge_output_clause = False
 
     def sql(self, obj):
         if isinstance(obj, Insert) and getattr(obj, '_on_conflict', None) is not None:
@@ -41,6 +43,16 @@ class KingbaseMergeCompiler(Context):
         if '.' in name:
             name = name.rsplit('.', 1)[-1]
         return name.strip('"')
+
+    @staticmethod
+    def _merge_field(meta, key):
+        if isinstance(key, Field):
+            return key if meta.columns.get(key.column_name) is key else None
+        return meta.combined.get(key) if isinstance(key, str) else None
+
+    @staticmethod
+    def _quoted_name(name):
+        return '"%s"' % name.replace('"', '""')
 
     def _merge_unique_targets(self, table):
         """Return model-declared keys that can identify an entire MERGE row.
@@ -118,12 +130,25 @@ class KingbaseMergeCompiler(Context):
         return ' UNION ALL '.join(row_sqls), row_params
 
     def _sql_merge_insert(self, query):
+        explicit_returning = (getattr(query, '_returning', None) and
+                              query._return_cursor)
+        if explicit_returning and not self.merge_output_clause:
+            raise ValueError('%s MERGE does not support explicit returning().' %
+                             self.merge_mode)
         table = query.table
         rows = query._insert
         if isinstance(rows, Mapping):
             rows = [rows]
+        elif isinstance(rows, (SQL, SelectBase)):
+            raise ValueError('%s MERGE does not support INSERT from a query.' %
+                             self.merge_mode)
+        elif isinstance(rows, Iterable) and not isinstance(rows, (list, tuple, str, bytes)):
+            rows = list(rows)
         elif not isinstance(rows, (list, tuple)):
             rows = [rows]
+        if not rows:
+            raise ValueError('%s MERGE requires at least one row.' %
+                             self.merge_mode)
 
         defaults = query.get_default_data()
         columns = query._columns
@@ -131,14 +156,24 @@ class KingbaseMergeCompiler(Context):
             # get_default_columns() also contains fields absent from a sparse
             # replace(). Such fields must not become NULL-valued MERGE input or
             # count as inferable conflict targets.
-            row_names = {self._merge_alias_name(key) for key in rows[0]}
-            names = row_names | {self._merge_alias_name(key) for key in defaults}
-            if any({self._merge_alias_name(key) for key in row} != row_names
+            meta = table._meta
+            def column_names(row):
+                names = set()
+                for key in row:
+                    field = self._merge_field(meta, key)
+                    if field is None:
+                        raise ValueError('%s MERGE column %r is not a field of '
+                                         'the target model.' % (self.merge_mode, key))
+                    names.add(field.column_name)
+                return names
+            row_names = column_names(rows[0])
+            names = row_names | {field.column_name for field in defaults}
+            if any(column_names(row) != row_names
                    for row in rows[1:]):
                 raise ValueError('%s MERGE rows must use the same columns.' %
                                  self.merge_mode)
             columns = [field for field in table._meta.sorted_fields
-                       if self._merge_alias_name(field) in names]
+                       if field.column_name in names]
         elif columns:
             columns = [getattr(table, col) if isinstance(col, str) else col
                        for col in columns]
@@ -197,7 +232,10 @@ class KingbaseMergeCompiler(Context):
 
         source_sql, source_params = self._render_merge_source(
             rows, columns, defaults)
-        self.literal('MERGE INTO "').literal(table._meta.table_name).literal('" t USING (').literal(source_sql).literal(') src ON (')
+        target = self._quoted_name(meta.table_name)
+        if meta.schema:
+            target = self._quoted_name(meta.schema) + '.' + target
+        self.literal('MERGE INTO ').literal(target).literal(' t USING (').literal(source_sql).literal(') src ON (')
         self.literal(' AND '.join('t."%s" = src."%s"' % (name, name)
                                   for name in target_columns))
         self.literal(') ')
@@ -218,4 +256,14 @@ class KingbaseMergeCompiler(Context):
         self.literal(') VALUES (')
         self.literal(', '.join('src."%s"' % self._merge_alias_name(col) for col in columns))
         self.literal(')')
+        if explicit_returning:
+            returning = []
+            for field in query._returning:
+                if (not isinstance(field, Field) or
+                        meta.columns.get(field.column_name) is not field):
+                    raise ValueError('%s MERGE OUTPUT supports only fields '
+                                     'of the target model.' % self.merge_mode)
+                returning.append('inserted.%s' %
+                                 self._quoted_name(field.column_name))
+            self.literal(' OUTPUT ').literal(', '.join(returning))
         return self

@@ -43,8 +43,11 @@ class KingbaseMySQLSchemaManager(KingbaseDeferredSchemaManager):
     """Use MySQL quoting for the shared deferred-FK schema lifecycle."""
 
     def _unique_constraint_sql(self, table, name, column):
-        return 'ALTER TABLE `%s` ADD CONSTRAINT `%s` UNIQUE (`%s`)' % (
-            table, name, column)
+        schema = self.model._meta.schema
+        target = ('`%s`.' % schema.replace('`', '``') if schema else '')
+        target += '`%s`' % table.replace('`', '``')
+        return 'ALTER TABLE %s ADD CONSTRAINT `%s` UNIQUE (`%s`)' % (
+            target, name.replace('`', '``'), column.replace('`', '``'))
 
 
 class KingbaseMySQLJSONMethods(MySQLJSONMethods):
@@ -129,13 +132,9 @@ class KingbaseMySQLDatabase(MySQLDatabase):
             self._install_schema(model)
 
     def create_tables(self, models, **options):
-        """批量建表：统一经 KingbaseMySQLSchemaManager（含 UNIQUE + 延后 FK）。
-
-        注意：不永久替换 model._schema，以免官方用例断言内联 FK 的
-        ``_create_table().query()`` 结果被改写。
-        """
-        for model in sort_models(models):
-            self.schema_class(model, database=self).create_all(**options)
+        """Create in dependency order through each model's Peewee hook."""
+        from .schema import create_kingbase_tables
+        create_kingbase_tables(self, models, options)
 
     @property
     def Model(self):
