@@ -1,44 +1,34 @@
-"""Public database factory for the standalone KingbaseES Peewee plugin."""
+"""KingbaseES dialect and extension entry points for Peewee 4.2.6."""
 
-from .dialects._mode import normalize_mode
+from .playhouse.kingbase_ext import (
+    KingbaseDatabase, KingbaseKeyValue, ModeNotResolvedError,
+    PooledKingbaseDatabase,
+    create_database)
 
+# Keep the tool import paths published before the playhouse layout change.
+# These are module aliases, not duplicate implementations or forwarding files;
+# new code should use the canonical playhouse.kingbase_* paths.
+from importlib import import_module as _import_module
+import sys as _sys
 
-def create_database(database, *, mode, async_=False, pooled=False, **kwargs):
-    """Create the selected adapter; no network connection is opened here."""
-    mode = normalize_mode(mode)
-    if async_ and pooled:
-        raise ValueError('async databases already own a pool; omit pooled=True')
-    if async_:
-        from .playhouse.asyncio import (
-            AsyncKingbaseMySQLDatabase, AsyncKingbaseOracleDatabase,
-            AsyncKingbaseSQLServerDatabase)
-        classes = (AsyncKingbaseMySQLDatabase, AsyncKingbaseOracleDatabase,
-                   AsyncKingbaseSQLServerDatabase)
-    elif pooled:
-        from .playhouse.pool import (
-            PooledKingbaseMySQLDatabase, PooledKingbaseOracleDatabase,
-            PooledKingbaseSQLServerDatabase)
-        classes = (PooledKingbaseMySQLDatabase, PooledKingbaseOracleDatabase,
-                   PooledKingbaseSQLServerDatabase)
-    else:
-        from .dialects import (KingbaseMySQLDatabase, KingbaseOracleDatabase,
-                               KingbaseSQLServerDatabase)
-        classes = (KingbaseMySQLDatabase, KingbaseOracleDatabase,
-                   KingbaseSQLServerDatabase)
-    return dict(zip(('mysql', 'oracle', 'sqlserver'), classes))[mode](
-        database, **kwargs)
-
-
-from .auto import (KingbaseDatabase, ModeNotResolvedError,
-                   PooledKingbaseDatabase)
+for _tool in ('migrate', 'reflection', 'dataset', 'db_url'):
+    _sys.modules[__name__ + '.' + _tool] = _import_module(
+        '.playhouse.kingbase_' + _tool, __name__)
 
 
 def __getattr__(name):
     if name == 'AsyncKingbaseDatabase':
-        from .auto_async import AsyncKingbaseDatabase
+        from .playhouse.kingbase_async import AsyncKingbaseDatabase
         return AsyncKingbaseDatabase
+    if name in ('dataset', 'migrate', 'reflection', 'db_url', 'pwiz'):
+        from importlib import import_module
+        module = ('kingbase_pwiz' if name == 'pwiz' else
+                  'playhouse.kingbase_' + name)
+        return import_module('.' + module, __name__)
     raise AttributeError(name)
+
 
 __all__ = ['create_database', 'KingbaseDatabase',
            'PooledKingbaseDatabase', 'AsyncKingbaseDatabase',
+           'KingbaseKeyValue',
            'ModeNotResolvedError']

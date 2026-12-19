@@ -2,7 +2,11 @@
 
 该包在**未修改的 Peewee 4.2.6** 上提供 MySQL、Oracle、SQL Server 三种兼容模式。应用可显式指定 `mode`，也可在首次连接时识别实例模式；同一同步或异步通道内使用相同调用方式。同步驱动 `ksycopg2`、异步驱动 `asynckb` 由使用方分别安装；本仓库不包含 Peewee 源码、驱动源码或数据库凭据。
 
-插件不修改 Peewee 源码，也不全局注册方言；应用通过下文的插件入口使用。
+插件不修改 Peewee 源码，也不全局注册方言；插件核心入口位于 `peewee_kingbase/kingbase_peewee.py`，扩展入口与三模式方言位于 `peewee_kingbase/playhouse/`。应用通过下文的插件入口使用。
+
+插件目录对应 Peewee 根目录和 `playhouse/` 扩展层：`kingbase_peewee.py` 提供核心数据库类导入，`kingbase_pwiz.py` 提供模型生成命令；`playhouse/kingbase_ext.py` 收口工厂与延迟模式识别，`kingbase_base.py` 负责公共驱动、模式校验、共用建表顺序与共用 JSON 方法，`dialects/` 分别承载 MySQL、Oracle、SQL Server 的方言实现。异步、同步池、URL、迁移、反射和 DataSet 分别位于 `playhouse/kingbase_*.py`。
+
+数据库类的稳定入口是 `from peewee_kingbase import KingbaseDatabase, PooledKingbaseDatabase, AsyncKingbaseDatabase, create_database`。迁移、反射、DataSet、URL 的规范模块分别是 `peewee_kingbase.playhouse.kingbase_migrate`、`kingbase_reflection`、`kingbase_dataset`、`kingbase_db_url`；模型生成命令位于 `peewee_kingbase.kingbase_pwiz`。已发布的 `peewee_kingbase.migrate`、`.reflection`、`.dataset`、`.db_url` 顶层导入路径保留为同一实现模块的兼容别名，旧应用不必因目录调整修改导入。新代码请使用上述规范模块路径。
 
 ## 依赖与安装
 
@@ -36,7 +40,7 @@ python -c "import asynckb, greenlet, peewee_kingbase; print(asynckb.__version__)
 
 以下连接示例从 `KINGBASE_USER`、`KINGBASE_PASSWORD` 环境变量读取账号和密码；实例地址、端口和库名按实际部署替换。公开仓库可通过上述 HTTPS 地址获取驱动源码，数据库认证仍需使用目标实例的有效账号。
 
-插件依赖不会修改 `peewee.py`、`playhouse/migrate.py`、`playhouse/reflection.py` 或 `playhouse/db_url.py`。默认使用本包的 URL 入口；如需通过原生 `playhouse.db_url.connect()` 打开金仓 URL，可由应用显式调用 `peewee_kingbase.db_url.register_database()` 注册。
+插件依赖不会修改 `peewee.py`、`playhouse/migrate.py`、`playhouse/reflection.py` 或 `playhouse/db_url.py`。默认使用本包的 URL 入口；如需通过原生 `playhouse.db_url.connect()` 打开金仓 URL，可由应用显式调用 `peewee_kingbase.playhouse.kingbase_db_url.register_database()` 注册。
 
 插件从当前 Python 环境导入 `peewee` 和 `playhouse`，无需配置源码路径。
 
@@ -85,9 +89,11 @@ db.connect()  # 同步探测实例模式；随后模型查询与建表按该模�
 
 这两个构造器也接受 `mode='mysql'`、`'oracle'` 或 `'sqlserver'`。显式指定时，构造对象无需联网即可编译 SQL；首次物理连接仍校验实例实际模式。省略 `mode` 时，模型可以先定义，但在首次连接前调用 `query.sql()` 会抛出 `ModeNotResolvedError`，不会猜测方言。通过 `db.Model` 定义的模型执行和建表会先连接并识别模式。需要在离线环境编译 SQL 时，请显式指定模式。
 
-定义模型时推荐继承 `db.Model`，以便模型在创建时取得当前模式的建表规则。若应用沿用 Peewee 的普通 `Model` 与 `Meta.database = db` 写法，请在建表前调用 `db.bind([Item])`；这是 Peewee 的数据库绑定接口，会为该模型及其关联模型安装所选模式的 Schema 管理器，且绑定本身不触发模式探测。同步通用类也支持 Peewee 的 `with db.connection_context():` 连接生命周期。
+定义模型时推荐继承 `db.Model`，以便模型在创建时取得当前模式的建表规则。普通 Peewee `Model` 配 `Meta.database = db` 也可使用：省略模式的 `KingbaseDatabase` 在首次 `db.connect()` 识别模式后，会为此前定义的模型安装对应 Schema，直接 `Model.create_table()` 无须额外 `bind()`。显式指定模式的通用类或 `create_database()` 工厂返回的具体类，在普通模型上直接调用 `Model.create_table()` 前应执行 Peewee 标准的 `db.bind([Parent, Child])`；或者通过 `db.create_tables([Parent, Child])` 建表。这确保外键与唯一约束采用插件的 Schema 顺序。三模式已分别以普通模型完成外键和唯一约束的实库验证。同步通用类也支持 Peewee 的 `with db.connection_context():` 连接生命周期。
 
 同步池归还连接时会回滚尚未结束的事务；临时表则属于物理会话，池复用该连接时仍可见。使用临时表后请显式删除，或用 `manual_close()` 丢弃该物理连接。
+
+使用 Peewee 的键值表扩展时，请通过 `from peewee_kingbase import KingbaseKeyValue` 构造。原版 `playhouse.kv.KeyValue` 按数据库类是否继承 PostgreSQL 选择写入路径；插件方言是独立的平级子类，专用入口会为 Oracle 和 SQL Server 选择带明确冲突键的写入路径。
 
 ## 异步模型与事务
 
@@ -140,7 +146,16 @@ async def connect_example():
 异步数据库自带连接池，可调 `pool_size`、`pool_min_size` 和 `acquire_timeout`；不要同时传 `pooled=True`。应用用 `async with db.atomic()` 明确事务范围。
 `connect_timeout` 只控制建连，`command_timeout` 控制单条命令；`ssl`、`direct_tls`、`statement_cache_size` 和 `server_settings` 等受 `asynckb` 支持的连接参数会传给驱动。`isolation_level='SERIALIZABLE'` 等有效隔离级别会在每次从池中借出连接时设置；不支持的参数会报错。
 
-Oracle 和 SQL Server 模式的 `replace()`/`replace_many()` 使用 `MERGE`。两模式都接受批量行迭代器；Oracle 实例不支持本插件所用 `MERGE` 的显式 `returning()`，调用时会报错。SQL Server 模式对目标模型普通字段的 `returning()` 使用实例支持的 `OUTPUT inserted` 返回结果。
+MySQL 模式保留 Peewee 的 `replace()` / `replace_many()`。Oracle 和 SQL Server 模式遵循 Peewee PostgreSQL 方言的冲突处理契约：不支持 `REPLACE`，调用 `replace()`、`replace_many()` 或 `on_conflict('REPLACE')` 会抛出 `ValueError`。需要冲突时更新或忽略，可使用标准 `on_conflict()`：
+
+```python
+Item.insert(code='A', name='new').on_conflict(
+    conflict_target=[Item.code], preserve=[Item.name]).execute()
+Item.insert(code='A', name='other').on_conflict(
+    action='ignore', conflict_target=[Item.code]).execute()
+```
+
+这两种模式走 Peewee 的 `INSERT ... ON CONFLICT ... DO UPDATE / DO NOTHING` 路径，可继续使用 `returning()`。更新是原行更新，不等同于 MySQL `REPLACE` 的删旧插新。
 
 ## URL、迁移、反射与模型生成
 
@@ -149,11 +164,11 @@ Oracle 和 SQL Server 模式的 `replace()`/`replace_many()` 使用 `MERGE`。�
 ```python
 from peewee import TextField
 from playhouse.migrate import migrate
-from peewee_kingbase.migrate import KingbaseMigrator, SchemaMigrator
-from peewee_kingbase.reflection import Introspector, generate_models
-from peewee_kingbase.dataset import DataSet
-from peewee_kingbase.db_url import connect as connect_url
-from peewee_kingbase.db_url import aconnect as aconnect_url
+from peewee_kingbase.playhouse.kingbase_migrate import KingbaseMigrator, SchemaMigrator
+from peewee_kingbase.playhouse.kingbase_reflection import Introspector, generate_models
+from peewee_kingbase.playhouse.kingbase_dataset import DataSet
+from peewee_kingbase.playhouse.kingbase_db_url import connect as connect_url
+from peewee_kingbase.playhouse.kingbase_db_url import aconnect as aconnect_url
 from urllib.parse import quote
 import os
 
@@ -179,7 +194,7 @@ db2 = connect_url(url)
 import os
 from urllib.parse import quote
 from playhouse.db_url import connect
-from peewee_kingbase.db_url import register_database
+from peewee_kingbase.playhouse.kingbase_db_url import register_database
 
 register_database()  # 注册 kingbase:// 和 kingbase+pool://；重复调用安全。
 user = quote(os.environ['KINGBASE_USER'], safe='')
@@ -194,7 +209,7 @@ pool = connect(pool_url, unquote_user=True, unquote_password=True)
 
 URL 中可用 `?mode=mysql|oracle|sqlserver` 或 `mode=` 参数显式选模式。插件自有的 `connect_url()/aconnect_url()` 在未指定模式时先建立短连接并读取 `SHOW database_mode`；原生同步 `playhouse.db_url.connect()` 则在首次实际建连时探测。探测或认证失败会抛出异常，显式模式也会在实际建连时校验。同步 URL 可使用 `?pooled=true`，异步 URL 返回自带池的数据库对象。若凭据含特殊字符，需进行 URL 百分号编码；生产环境不要将含密码的 URL 写入日志。
 
-迁移可使用 Peewee 原版的 `migrate()` 执行器；迁移器、反射器与 DataSet 则从插件导入同名类，保持 `SchemaMigrator.from_database(db)`、`Introspector.from_database(db)`、`DataSet(db/url)` 的调用方式。`KingbaseMigrator(db)` 是直接构造入口，返回 MySQL、Oracle 或 SQL Server 模式对应的具体迁移器；现有 `migrator_for()`、`introspect()`、`generate_models()`、`KingbaseDataSet` 和 `create_database()` 继续可用。通用类省略模式时，迁移与反射入口会先同步探测并连接；异步通用类需先 `await aconnect()`。命令行模型生成入口为 `python -m peewee_kingbase.playhouse.pwiz --mode oracle --database appdb`，连接配置从 `KINGBASE_HOST`、`KINGBASE_ORACLE_PORT`、`KINGBASE_USER`、`KINGBASE_PASSWORD` 环境变量读取，生成的模型代码不嵌入密码。
+迁移可使用 Peewee 原版的 `migrate()` 执行器；迁移器、反射器与 DataSet 则从插件导入同名类，保持 `SchemaMigrator.from_database(db)`、`Introspector.from_database(db)`、`DataSet(db/url)` 的调用方式。`KingbaseMigrator(db)` 是直接构造入口，返回 MySQL、Oracle 或 SQL Server 模式对应的具体迁移器；现有 `migrator_for()`、`introspect()`、`generate_models()`、`KingbaseDataSet` 和 `create_database()` 继续可用。通用类省略模式时，迁移与反射入口会先同步探测并连接；异步通用类需先 `await aconnect()`。命令行模型生成入口为 `python -m peewee_kingbase.kingbase_pwiz --mode oracle --database appdb`，连接配置从 `KINGBASE_HOST`、`KINGBASE_ORACLE_PORT`、`KINGBASE_USER`、`KINGBASE_PASSWORD` 环境变量读取，生成的模型代码不嵌入密码。
 
 ## 实例配置
 

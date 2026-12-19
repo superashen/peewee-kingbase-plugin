@@ -1,1 +1,1 @@
-"""Optional Kingbase-specific Peewee extensions."""
+"""KingbaseES extensions for Peewee."""
