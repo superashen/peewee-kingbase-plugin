@@ -13,8 +13,8 @@ from peewee import IntegerField
 from playhouse.postgres_ext import BinaryJSONField
 from playhouse.migrate import migrate
 from peewee_kingbase import create_database
-from peewee_kingbase.playhouse.migrate import migrator_for
-from peewee_kingbase.playhouse.reflection import KingbaseIntrospector
+from peewee_kingbase.playhouse.kingbase_migrate import migrator_for
+from peewee_kingbase.playhouse.kingbase_reflection import KingbaseIntrospector
 
 from run_official_plugin_suite import system_sql
 

@@ -12,10 +12,10 @@ import uuid
 from peewee import Cast, SQL, Select, TextField
 
 from peewee_kingbase import create_database
-from peewee_kingbase.db_url import connect
-from peewee_kingbase.playhouse.pwiz import render_models
-from peewee_kingbase.playhouse.reflection import introspect
-from peewee_kingbase.dialects.base import _schema_constraint_exists
+from peewee_kingbase.playhouse.kingbase_db_url import connect
+from peewee_kingbase.kingbase_pwiz import render_models
+from peewee_kingbase.playhouse.kingbase_reflection import introspect
+from peewee_kingbase.playhouse.kingbase_base import _schema_constraint_exists
 from smoke_clean_peewee import settings, url_for
 
 

@@ -56,6 +56,17 @@ _register(
     'test_data_modifying_cte_delete',
     '官方仅在 PostgreSQL 下执行的数据修改 CTE 与 RETURNING 联动；不属于 MySQL 模式已承诺语义。')
 _register(
+    'tests.models.TestCTEIntegration',
+    'test_recursive_cte test_recursive_cte2 test_recursive_cte_docs_example',
+    '原版官方测试以 IS_MYSQL 跳过这三个递归 CTE 场景；测试运行器按 PostgreSQL '
+    '协议加载时使其运行。金仓 MySQL 模式需在具体查询中显式统一递归列类型，'
+    '该能力另由 CAST 专项验证。')
+_register(
+    'tests.migrations.TestSchemaMigration',
+    'test_add_column_with_index_type',
+    '原版官方方法标为 requires_pglike，断言 PostgreSQL 双引号 SQL；'
+    'MySQL 模式生成反引号。列和索引的实际创建由插件迁移专项验证。')
+_register(
     'tests.fields.TestDateTimeMath',
     'test_date_time_math_pg',
     '官方 PostgreSQL INTERVAL SQL 写法；MySQL 模式应使用其 date_add 专项而非 PG 语法。')
@@ -83,4 +94,4 @@ _register(
     'test_timestamp_field_from_ts test_timestamp_field_parts',
     '当前实例会话为 Asia/Shanghai；原断言隐含 UTC，插件按已确认边界不默认改写时区。')
 
-assert len(SKIP_REASONS) == 41
+assert len(SKIP_REASONS) == 45

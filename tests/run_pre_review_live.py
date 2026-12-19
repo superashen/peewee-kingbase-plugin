@@ -144,10 +144,10 @@ def sqlserver_bulk_identity():
                 db.close()
 
 
-def merge_renamed_field(mode):
+def conflict_renamed_field(mode):
     database, options = configured(mode)
     db = create_database(database, mode=mode, **options)
-    name = table('merge')
+    name = table('conflict')
 
     class Product(db.Model):
         id = AutoField()
@@ -162,10 +162,11 @@ def merge_renamed_field(mode):
         db.create_tables([Product])
         Product.create(code='A', title='old')
         try:
-            Product.replace_many([
+            Product.insert_many([
                 {'code': 'A', 'title': 'Thermos'},
                 {'code': 'B', 'title': 'Teapot'},
-            ]).on_conflict('REPLACE', conflict_target=[Product.code]).execute()
+            ]).on_conflict(conflict_target=[Product.code],
+                           preserve=[Product.title]).execute()
             write = 'accepted'
         except Exception as exc:
             write = error(exc)
@@ -300,8 +301,8 @@ def schema_target(mode):
                 duplicate_rejected = False
             Target.update(title='updated').where(Target.id == 1).execute()
         else:
-            Target.replace(id=1, code='A', title='updated').on_conflict(
-                'REPLACE', conflict_target=[Target.id]).execute()
+            Target.insert(id=1, code='A', title='updated').on_conflict(
+                conflict_target=[Target.id], preserve=[Target.title]).execute()
             duplicate_rejected = None
         return {'shadow': Shadow.get_by_id(1).title,
                 'target': Target.get_by_id(1).title,
@@ -438,8 +439,8 @@ async def main():
     for mode in ('mysql', 'oracle', 'sqlserver'):
         record(mode + '.schema_target', lambda m=mode: schema_target(m))
     for mode in ('oracle', 'sqlserver'):
-        record(mode + '.merge_renamed_field',
-               lambda m=mode: merge_renamed_field(m))
+        record(mode + '.conflict_renamed_field',
+               lambda m=mode: conflict_renamed_field(m))
     for mode in ('mysql', 'oracle', 'sqlserver'):
         try:
             output['results'][mode + '.async_json'] = await async_json_roundtrip(mode)
@@ -480,8 +481,8 @@ async def main():
             (mode != 'mysql' or results[mode + '.schema_target'].get(
                 'target_duplicate_rejected') is True))
     for mode in ('oracle', 'sqlserver'):
-        checks[mode + '.merge_renamed_field'] = (
-            results[mode + '.merge_renamed_field'].get('rows') ==
+        checks[mode + '.conflict_renamed_field'] = (
+            results[mode + '.conflict_renamed_field'].get('rows') ==
             [('A', 'Thermos'), ('B', 'Teapot')])
     output['checks'] = checks
     RESULT.parent.mkdir(exist_ok=True)

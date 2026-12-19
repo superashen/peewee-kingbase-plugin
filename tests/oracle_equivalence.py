@@ -10,11 +10,25 @@ ENTRY_IDS = (
 
 
 def apply_entry_profile(db):
-    from tests import models, pool, reflection
-    from peewee_kingbase import create_database
-    from peewee_kingbase.playhouse.reflection import KingbaseIntrospector
+    from tests import kv, migrations, models, pool, reflection
+    from peewee_kingbase import KingbaseKeyValue, create_database
+    from peewee_kingbase.playhouse.kingbase_migrate import SchemaMigrator
+    from peewee_kingbase.playhouse.kingbase_reflection import (
+        KingbaseIntrospector, generate_models)
+    from peewee_kingbase.playhouse.dialects import KingbaseOracleDatabase
 
+    upstream_migrator = migrations.SchemaMigrator
+    class PluginAwareSchemaMigrator(upstream_migrator):
+        @classmethod
+        def from_database(cls, database):
+            if isinstance(database, KingbaseOracleDatabase):
+                return SchemaMigrator.from_database(database)
+            return upstream_migrator.from_database(database)
+
+    migrations.SchemaMigrator = PluginAwareSchemaMigrator
+    kv.KeyValue = KingbaseKeyValue
     reflection.Introspector = KingbaseIntrospector
+    reflection.generate_models = generate_models
     original_loader = pool.db_loader
 
     def plugin_pool_loader(engine, name='peewee_test', db_class=None,

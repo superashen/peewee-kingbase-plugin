@@ -15,9 +15,9 @@ from peewee import (BooleanField, CharField, DateTimeField, DecimalField,
 from playhouse.migrate import migrate
 
 from peewee_kingbase import create_database
-from peewee_kingbase.migrate import migrator_for
-from peewee_kingbase.reflection import generate_models
-from peewee_kingbase.playhouse.reflection import KingbaseIntrospector
+from peewee_kingbase.playhouse.kingbase_migrate import migrator_for
+from peewee_kingbase.playhouse.kingbase_reflection import generate_models
+from peewee_kingbase.playhouse.kingbase_reflection import KingbaseIntrospector
 from smoke_clean_peewee import settings
 
 

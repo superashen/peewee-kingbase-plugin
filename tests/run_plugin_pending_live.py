@@ -20,9 +20,9 @@ from uuid import uuid4
 from peewee import IntegerField, Model, Select, SQL, TextField
 
 from peewee_kingbase import create_database
-from peewee_kingbase.dataset import KingbaseDataSet
-from peewee_kingbase.db_url import connect as connect_url
-from peewee_kingbase.playhouse.pwiz import render_models
+from peewee_kingbase.playhouse.kingbase_dataset import KingbaseDataSet
+from peewee_kingbase.playhouse.kingbase_db_url import connect as connect_url
+from peewee_kingbase.kingbase_pwiz import render_models
 from smoke_clean_peewee import settings, url_for
 
 
@@ -142,9 +142,12 @@ def multi_unique_replace(db, mode):
             live_rows = None
         after = sorted((x.id, x.key_a, x.key_b) for x in Item.select())
         assert after == [(1, 'a1', 'b1'), (2, 'a2', 'b2')], after
+        if mode in ('oracle', 'sqlserver'):
+            assert outcome == 'ValueError', outcome
         return {'operation': outcome, 'rows_inside_transaction': live_rows,
                 'rows_after_rollback': after,
-                'scope': 'multi-unique implicit replace not promised'}
+                'scope': ('MySQL native REPLACE' if mode == 'mysql' else
+                          'REPLACE rejected by PostgreSQL conflict contract')}
     finally:
         db.drop_tables([Item], safe=True)
 
@@ -495,7 +498,7 @@ def main():
             report['modes'][mode] = {'setup': {'status': 'fail',
                                                 'error': safe_error(exc)}}
     RESULTS.mkdir(exist_ok=True)
-    path = RESULTS / 'plugin_pending_live_2026-12-13.json'
+    path = RESULTS / 'plugin_pending_live_latest.json'
     path.write_text(json.dumps(report, ensure_ascii=False, indent=2,
                                default=str)+'\n')
     print('result:', path)

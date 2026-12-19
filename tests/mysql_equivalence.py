@@ -57,10 +57,10 @@ def apply_entry_profile(db):
     """Route official tests through publicly exported plugin factories."""
     from tests import migrations, pool, reflection
     from peewee_kingbase import create_database
-    from peewee_kingbase.playhouse.migrate import KingbaseSchemaMigrator
-    from peewee_kingbase.playhouse.reflection import (
+    from peewee_kingbase.playhouse.kingbase_migrate import KingbaseSchemaMigrator
+    from peewee_kingbase.playhouse.kingbase_reflection import (
         KingbaseIntrospector, generate_models)
-    from peewee_kingbase.dialects import KingbaseMySQLDatabase
+    from peewee_kingbase.playhouse.dialects import KingbaseMySQLDatabase
 
     upstream_migrator = migrations.SchemaMigrator
     class PluginAwareSchemaMigrator(upstream_migrator):
@@ -153,3 +153,40 @@ def apply_branch_profile_for_cases(suite, selected_ids):
         raise RuntimeError('missing reviewed MySQL branch cases: %s' %
                            sorted(set(selected_ids) - found))
     return len(found)
+
+
+def apply_date_field_mode_branch(suite, db):
+    """Keep Peewee's documented MySQL second-precision assertion in use.
+
+    The standalone Kingbase dialect intentionally no longer inherits
+    ``MySQLDatabase``.  This upstream test alone checks the class with
+    ``isinstance`` instead of the module's ``IS_MYSQL`` feature flag.
+    """
+    from tests import fields
+
+    test_id = 'tests.fields.TestDateFields.test_date_fields'
+    for case in _iter_suite_cases(suite):
+        if case.id() != test_id:
+            continue
+        method = getattr(case, case._testMethodName)
+
+        @wraps(method)
+        def mysql_date_method(_method=method):
+            original = fields.MySQLDatabase
+            try:
+                fields.MySQLDatabase = (original, type(db))
+                return _method()
+            finally:
+                fields.MySQLDatabase = original
+
+        setattr(case, case._testMethodName, mysql_date_method)
+        return
+    raise RuntimeError('MySQL date-field test is missing from official suite')
+
+
+def _iter_suite_cases(suite):
+    for item in suite:
+        if hasattr(item, '_testMethodName'):
+            yield item
+        else:
+            yield from _iter_suite_cases(item)

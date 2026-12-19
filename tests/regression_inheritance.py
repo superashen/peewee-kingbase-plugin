@@ -1,4 +1,4 @@
-"""Live three-mode regression for the shared schema and MERGE inheritance.
+"""Live three-mode regression for shared schema and conflict handling.
 
 Run with the same environment as smoke_clean_peewee.py.  Each case creates
 randomly named tables and removes them after the assertions.
@@ -12,8 +12,8 @@ import peewee
 from peewee import CharField, ForeignKeyField, IntegerField, Model
 
 from peewee_kingbase import create_database
-from peewee_kingbase.migrate import migrator_for
-from peewee_kingbase.reflection import introspect
+from peewee_kingbase.playhouse.kingbase_migrate import migrator_for
+from peewee_kingbase.playhouse.kingbase_reflection import introspect
 
 from smoke_clean_peewee import settings
 
@@ -57,14 +57,14 @@ def run_mode(mode):
         if mode == 'mysql':
             Parent.replace(id=1, code='after').execute()
         else:
-            (Parent.replace(id=1, code='after')
-             .on_conflict('REPLACE', conflict_target=[Parent.id])
+            (Parent.insert(id=1, code='after')
+             .on_conflict(conflict_target=[Parent.id], preserve=[Parent.code])
              .execute())
         assert Parent.get_by_id(1).code == 'after'
         if mode in ('oracle', 'sqlserver'):
-            (Parent.replace_many([{'id': 1, 'code': 'after'},
-                                  {'id': 2, 'code': 'second'}])
-             .on_conflict('REPLACE', conflict_target=[Parent.id])
+            (Parent.insert_many([{'id': 1, 'code': 'after'},
+                                 {'id': 2, 'code': 'second'}])
+             .on_conflict(conflict_target=[Parent.id], preserve=[Parent.code])
              .execute())
             assert Parent.select().count() == 2
         Child.create(id=1, parent='after', note='linked')
@@ -79,7 +79,7 @@ def run_mode(mode):
         if not db.is_closed():
             db.drop_tables([Child, Parent], safe=True)
             db.close()
-    print(mode, 'unique/FK, safe repeat, MERGE/REPLACE, reflection: PASS')
+    print(mode, 'unique/FK, safe repeat, conflict handling, reflection: PASS')
 
 
 if __name__ == '__main__':

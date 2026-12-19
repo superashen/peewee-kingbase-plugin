@@ -23,6 +23,7 @@ import peewee
 from mysql_applicability import SKIP_REASONS
 from mysql_equivalence import (apply_branch_profile,
                                apply_branch_profile_for_cases,
+                               apply_date_field_mode_branch,
                                apply_entry_profile, PLUGIN_ONLY_SKIP_REASONS,
                                target_ids)
 from oracle_equivalence import (ENTRY_IDS as ORACLE_ENTRY_IDS,
@@ -126,6 +127,27 @@ def apply_applicability(suite, skip_reasons, label, require_all=False):
     return len(seen)
 
 
+def apply_plugin_empty_insert_assertion(mode):
+    """Choose the upstream SQL-shape expectation by KES mode, not MRO.
+
+    The original test branches on ``isinstance(db, PostgresqlDatabase)``.
+    Kingbase dialects deliberately no longer inherit that unrelated class,
+    while the test must still assert the complete generated INSERT string.
+    """
+    from tests import sql as upstream_sql
+
+    def test_empty(self):
+        class Empty(upstream_sql.TestModel):
+            pass
+        expected = ('INSERT INTO "empty" () VALUES ()' if mode == 'mysql'
+                    else 'INSERT INTO "empty" DEFAULT VALUES '
+                         'RETURNING "empty"."id"')
+        for query in (Empty.insert(), Empty.insert({}), Empty.insert([])):
+            self.assertSQL(query, expected, [])
+
+    upstream_sql.TestInsertQuery.test_empty = test_empty
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('mode', choices=CLIENTS)
@@ -161,7 +183,7 @@ def main():
                         help='use SQL Server public entries and reviewed '
                              'PostgreSQL-only skips; raw result is unchanged')
     parser.add_argument('--result-json', type=Path,
-                        help='write per-case outcomes for a reviewed profile')
+                        help='write per-case outcomes, including an unfiltered run')
     args = parser.parse_args()
     mode = args.mode
     if args.mysql_applicability and mode != 'mysql':
@@ -215,15 +237,6 @@ def main():
         parser.error('--sqlserver-applicability cannot combine with other filters')
     if args.oracle_applicability and args.mysql_equivalence:
         parser.error('choose one applicability/equivalence profile')
-    if args.result_json and not (args.module or args.mysql_equivalence or
-                                 args.mysql_plugin_applicability or
-                                 args.oracle_equivalence or
-                                 args.oracle_boundaries or
-                                 args.oracle_applicability or
-                                 args.sqlserver_equivalence or
-                                 args.sqlserver_boundaries or
-                                 args.sqlserver_applicability):
-        parser.error('--result-json requires a reviewed profile')
     port, _ = CLIENTS[mode]
     suffix = secrets.token_hex(5)
     role = 'kbp_' + suffix
@@ -274,6 +287,9 @@ def main():
             apply_oracle_entry(db)
         if args.sqlserver_applicability:
             apply_sqlserver_entry(db)
+        if (args.mysql_plugin_applicability or args.oracle_applicability or
+                args.sqlserver_applicability):
+            apply_plugin_empty_insert_assertion(mode)
         if args.mysql_plugin_applicability:
             apply_entry_profile(db)
             # JSON null fixtures are initialized at class scope, so their
@@ -341,6 +357,9 @@ def main():
                 'official_full_2026-12-12.json'
         else:
             suite = loader.loadTestsFromModule(upstream)
+            if args.result_json:
+                selected_ids = [case.id() for case in _iter_cases(suite)]
+                raw_path = args.result_json
         if args.mysql_plugin_applicability:
             raw_path = Path(__file__).resolve().parent / 'results' / \
                 'official_full_2026-12-12.json'
@@ -348,6 +367,7 @@ def main():
                 'modes']['mysql']
             branches = target_ids(raw_mysql, 'branch')
             switched = apply_branch_profile_for_cases(suite, branches)
+            apply_date_field_mode_branch(suite, db)
             print('OFFICIAL PLUGIN SUITE mysql: scoped assertion cases=%d' %
                   switched, flush=True)
         if args.mysql_applicability or args.mysql_plugin_applicability:
@@ -407,7 +427,8 @@ def main():
                             else 'oracle-boundaries' if args.oracle_boundaries else
                             'oracle-entry' if args.oracle_equivalence else
                             args.mysql_equivalence if args.mysql_equivalence
-                            else 'selected-modules'),
+                            else 'selected-modules' if args.module else
+                            'unfiltered'),
                 'changes': ('MySQL public entry, MySQL assertions, reviewed '
                             'skips and disposable database settings' if
                             args.mysql_plugin_applicability else

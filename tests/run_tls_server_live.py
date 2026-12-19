@@ -21,7 +21,7 @@ from urllib.parse import quote
 import asynckb
 
 from peewee_kingbase import create_database
-from peewee_kingbase.db_url import aconnect
+from peewee_kingbase.playhouse.kingbase_db_url import aconnect
 
 
 RESULT = Path(__file__).resolve().parent / 'results' / 'tls_server_live.json'

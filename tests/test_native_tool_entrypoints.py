@@ -7,9 +7,9 @@ from playhouse import db_url as peewee_db_url
 
 from peewee_kingbase import (KingbaseDatabase, PooledKingbaseDatabase,
                              create_database)
-from peewee_kingbase.db_url import (connect as plugin_connect,
+from peewee_kingbase.playhouse.kingbase_db_url import (connect as plugin_connect,
                                    register_database)
-from peewee_kingbase.migrate import (KingbaseMigrator, SchemaMigrator,
+from peewee_kingbase.playhouse.kingbase_migrate import (KingbaseMigrator, SchemaMigrator,
                                     migrator_for)
 
 
@@ -67,7 +67,7 @@ class NativeToolEntrypoints(unittest.TestCase):
             unquote_password=True)
         self.assertIsNone(db.kes_mode)
         self.assertEqual(db._options['password'], 'p@ss')
-        with patch('peewee_kingbase.db_url._probe_sync',
+        with patch('peewee_kingbase.playhouse.kingbase_db_url._probe_sync',
                    return_value='oracle'):
             db._resolve_sync()
         self.assertEqual(db.kes_mode, 'oracle')

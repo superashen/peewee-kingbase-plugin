@@ -10,7 +10,7 @@ import unittest
 from peewee import (AutoField, CharField, IntegrityError, IntegerField,
                     JSONField, Model, TextField, TimestampField)
 from playhouse.migrate import migrate
-from peewee_kingbase.playhouse.migrate import migrator_for
+from peewee_kingbase.playhouse.kingbase_migrate import migrator_for
 
 
 class OracleBoundaryTests(unittest.TestCase):

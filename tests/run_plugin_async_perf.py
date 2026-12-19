@@ -83,7 +83,7 @@ async def main():
         results[mode] = await run_mode(mode)
         print(mode, results[mode]['status'], flush=True)
     RESULTS.mkdir(exist_ok=True)
-    path = RESULTS / 'plugin_async_perf_2026-12-13.json'
+    path = RESULTS / 'plugin_async_perf_latest.json'
     path.write_text(json.dumps(results, ensure_ascii=False, indent=2)+'\n')
     print('result:', path)
     return int(any(v['status'] == 'fail' for v in results.values()))

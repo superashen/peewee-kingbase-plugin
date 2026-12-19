@@ -10,10 +10,10 @@ from peewee import AutoField, CharField, InterfaceError, TextField
 
 from peewee_kingbase import (AsyncKingbaseDatabase, KingbaseDatabase,
                             ModeNotResolvedError, PooledKingbaseDatabase)
-from peewee_kingbase.dialects._mode import ModeMismatchError
-from peewee_kingbase.dataset import DataSet
-from peewee_kingbase.migrate import SchemaMigrator
-from peewee_kingbase.reflection import Introspector
+from peewee_kingbase.playhouse.kingbase_base import ModeMismatchError
+from peewee_kingbase.playhouse.kingbase_dataset import DataSet
+from peewee_kingbase.playhouse.kingbase_migrate import SchemaMigrator
+from peewee_kingbase.playhouse.kingbase_reflection import Introspector
 
 
 def settings(mode):

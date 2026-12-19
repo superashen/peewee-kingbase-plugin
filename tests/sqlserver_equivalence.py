@@ -25,10 +25,10 @@ def target_ids(raw):
 
 
 def apply_entry_profile(db):
-    from tests import migrations, pool, reflection
-    from peewee_kingbase import create_database
-    from peewee_kingbase.playhouse.migrate import KingbaseSchemaMigrator
-    from peewee_kingbase.playhouse.reflection import (
+    from tests import kv, migrations, pool, reflection
+    from peewee_kingbase import KingbaseKeyValue, create_database
+    from peewee_kingbase.playhouse.kingbase_migrate import KingbaseSchemaMigrator
+    from peewee_kingbase.playhouse.kingbase_reflection import (
         KingbaseIntrospector, generate_models)
 
     original_migrator = migrations.SchemaMigrator
@@ -43,6 +43,7 @@ def apply_entry_profile(db):
     # Upstream also runs SQLite-specific migration tests in the same suite.
     # Keep their original factory; redirect only the Kingbase fixture.
     migrations.SchemaMigrator = TestOnlyMigratorDispatch
+    kv.KeyValue = KingbaseKeyValue
     reflection.Introspector = KingbaseIntrospector
     reflection.generate_models = generate_models
     original_loader = pool.db_loader

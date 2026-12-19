@@ -11,7 +11,7 @@ from unittest.mock import patch
 
 from peewee import ImproperlyConfigured, OperationalError
 from peewee_kingbase import create_database
-from peewee_kingbase.playhouse._placeholders import translate_placeholders
+from peewee_kingbase.playhouse.kingbase_async import translate_placeholders
 
 
 class PlaceholderTests(unittest.TestCase):
@@ -40,6 +40,29 @@ class PlaceholderTests(unittest.TestCase):
                     translate_placeholders('SELECT %s, %s', (1,), kes_mode=mode)
                 with self.assertRaises(ValueError):
                     translate_placeholders('SELECT $1, %s', (1,), kes_mode=mode)
+
+    def test_standard_and_escape_strings_have_distinct_backslash_rules(self):
+        for mode in ('mysql', 'oracle', 'sqlserver'):
+            with self.subTest(mode=mode):
+                self.assertEqual(
+                    translate_placeholders(
+                        "SELECT 'C:\\' AS path, %s AS bound, 'ok' AS tail",
+                        ('value',), kes_mode=mode),
+                    "SELECT 'C:\\' AS path, $1 AS bound, 'ok' AS tail")
+                self.assertEqual(
+                    translate_placeholders("SELECT E'a\\'b', %s", (1,),
+                                           kes_mode=mode),
+                    "SELECT E'a\\'b', $1")
+
+    def test_sqlserver_bracketed_identifiers_do_not_consume_parameters(self):
+        self.assertEqual(
+            translate_placeholders(
+                'SELECT %s AS [first%s], %s AS [second%%]',
+                ('one', 'two'), kes_mode='sqlserver'),
+            'SELECT $1 AS [first%s], $2 AS [second%%]')
+        with self.assertRaisesRegex(ValueError, 'bracketed identifier'):
+            translate_placeholders('SELECT [open%s, %s', (1,),
+                                   kes_mode='sqlserver')
 
 
 class AsyncDependencyAndPoolTests(unittest.IsolatedAsyncioTestCase):

@@ -7,7 +7,7 @@ from peewee import (AutoField, CharField, CompositeKey, DateTimeField,
                     IntegerField, IntegrityError, JSONField, Model, SQL,
                     TextField)
 from playhouse.migrate import migrate
-from peewee_kingbase.playhouse.migrate import migrator_for
+from peewee_kingbase.playhouse.kingbase_migrate import migrator_for
 
 
 class SQLServerBoundaryTests(unittest.TestCase):

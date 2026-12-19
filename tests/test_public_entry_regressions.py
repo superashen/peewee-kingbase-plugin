@@ -8,7 +8,7 @@ from peewee import BlobField, IntegerField, TextField
 
 from peewee_kingbase import (AsyncKingbaseDatabase, KingbaseDatabase,
                             create_database)
-from peewee_kingbase.playhouse._placeholders import translate_placeholders
+from peewee_kingbase.playhouse.kingbase_async import translate_placeholders
 
 
 class PublicEntryRegressions(unittest.TestCase):
@@ -23,7 +23,7 @@ class PublicEntryRegressions(unittest.TestCase):
 
     def test_async_binary_type_does_not_load_sync_driver(self):
         db = create_database('unused', mode='mysql', async_=True)
-        with patch('peewee_kingbase.dialects.base._load_kingbase_driver',
+        with patch('peewee_kingbase.playhouse.kingbase_base._load_kingbase_driver',
                    side_effect=AssertionError('sync driver loaded')):
             self.assertIs(db.get_binary_type(), bytes)
 
@@ -59,8 +59,8 @@ class PublicEntryRegressions(unittest.TestCase):
         def capture(self, sql, params):
             captured.append(params)
 
-        from peewee import PostgresqlDatabase
-        with patch.object(PostgresqlDatabase, 'execute_sql', capture):
+        from peewee import Database
+        with patch.object(Database, 'execute_sql', capture):
             db.execute_sql('SELECT %(dt)s, %(n)s', {'dt': aware, 'n': 1})
             db.execute_sql('SELECT %s, %s', (naive, 1))
         self.assertIsInstance(captured[0], dict)
@@ -82,7 +82,7 @@ class PublicEntryRegressions(unittest.TestCase):
                                    kes_mode='oracle'),
             'SELECT 10 % 3, $1')
 
-    def test_merge_query_is_classified_as_insert(self):
+    def test_replace_rejected_by_pg_wire_modes(self):
         for mode in ('oracle', 'sqlserver'):
             with self.subTest(mode=mode):
                 db = create_database('unused', mode=mode)
@@ -91,10 +91,12 @@ class PublicEntryRegressions(unittest.TestCase):
                     id = IntegerField(primary_key=True)
                     value = TextField()
 
-                query = Entry.replace(id=1, value='first').on_conflict(
-                    'REPLACE', conflict_target=[Entry.id])
-                query.sql()
-                self.assertEqual(query._query_type, query.SIMPLE)
+                for query in (
+                        Entry.replace(id=1, value='first'),
+                        Entry.replace_many([{'id': 1, 'value': 'first'}]),
+                        Entry.insert(id=1, value='first').on_conflict('REPLACE')):
+                    with self.assertRaisesRegex(ValueError, 'only supported actions'):
+                        query.sql()
 
 
 if __name__ == '__main__':

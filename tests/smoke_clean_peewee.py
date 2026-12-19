@@ -14,12 +14,12 @@ import peewee
 from peewee import IntegerField, TextField
 from playhouse.migrate import migrate
 
-from peewee_kingbase import create_database
-from peewee_kingbase.dataset import DataSet, KingbaseDataSet
-from peewee_kingbase.db_url import ModeMismatchError, aconnect, connect
-from peewee_kingbase.migrate import SchemaMigrator, migrator_for
-from peewee_kingbase.reflection import Introspector, generate_models, introspect
-from peewee_kingbase.playhouse.pwiz import render_models
+from peewee_kingbase import KingbaseKeyValue, create_database
+from peewee_kingbase.playhouse.kingbase_dataset import DataSet, KingbaseDataSet
+from peewee_kingbase.playhouse.kingbase_db_url import ModeMismatchError, aconnect, connect
+from peewee_kingbase.playhouse.kingbase_migrate import SchemaMigrator, migrator_for
+from peewee_kingbase.playhouse.kingbase_reflection import Introspector, generate_models, introspect
+from peewee_kingbase.kingbase_pwiz import render_models
 
 
 def settings(mode):
@@ -66,8 +66,17 @@ def sync_case(mode):
         assert name in generate_models(db)
         assert KingbaseDataSet(db)._migrator is not None
         assert DataSet(db)._migrator is not None
-        assert 'from peewee_kingbase.dialects import' in render_models(
+        assert 'from peewee_kingbase.playhouse.dialects import' in render_models(
             db, tables=[name])
+        kv = KingbaseKeyValue(database=db,
+                              table_name='kbkv_' + uuid4().hex[:10])
+        try:
+            kv['key'] = 'first'
+            kv['key'] = 'second'
+            kv.update({'key': 'third', 'other': 'fourth'})
+            assert kv['key'] == 'third' and kv['other'] == 'fourth'
+        finally:
+            kv.model.drop_table(safe=True)
     finally:
         try:
             db.drop_tables([Item], safe=True)

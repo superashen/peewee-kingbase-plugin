@@ -66,7 +66,7 @@ def main():
               'process_rss_samples_kib': readings,
               'results': results}
     RESULTS.mkdir(exist_ok=True)
-    path = RESULTS / 'plugin_10min_stress_2026-12-13.json'
+    path = RESULTS / 'plugin_10min_stress_latest.json'
     path.write_text(json.dumps(report, ensure_ascii=False, indent=2)+'\n')
     print('result:', path)
     print({mode: item['status'] for mode, item in results.items()})

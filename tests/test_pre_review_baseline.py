@@ -21,8 +21,8 @@ from playhouse import pwasyncio
 from peewee import AutoField, JSONField, TextField
 
 from peewee_kingbase import create_database
-from peewee_kingbase.dialects._mode import ModeMismatchError
-from peewee_kingbase.playhouse.asyncio import _MySQLConnection
+from peewee_kingbase.playhouse.kingbase_base import ModeMismatchError
+from peewee_kingbase.playhouse.kingbase_async import _MySQLConnection
 
 
 MODES = ('mysql', 'oracle', 'sqlserver')
@@ -70,7 +70,7 @@ class PreReviewOffline(CleanSource):
                     self.assertEqual(db.kes_mode, mode)
 
     def test_00_direct_placeholder_count_control(self):
-        from peewee_kingbase.playhouse._placeholders import translate_placeholders
+        from peewee_kingbase.playhouse.kingbase_async import translate_placeholders
         for mode in MODES:
             with self.subTest(mode=mode):
                 self.assertEqual(translate_placeholders('SELECT %s, %s',
@@ -109,9 +109,9 @@ class PreReviewOffline(CleanSource):
         self.assertTrue(db.is_closed())
         self.assertFalse(db.close())
         concrete = SqliteDatabase(':memory:')
-        with (patch('peewee_kingbase.db_url._probe_sync',
+        with (patch('peewee_kingbase.playhouse.kingbase_db_url._probe_sync',
                     return_value='mysql'),
-              patch('peewee_kingbase.create_database',
+              patch('peewee_kingbase.playhouse.kingbase_ext.create_database',
                     return_value=concrete)):
             with db.connection_context():
                 self.assertFalse(db.is_closed())
@@ -147,18 +147,18 @@ class PreReviewOffline(CleanSource):
 
         db.bind([DeferredItem])  # Binding does not connect or guess a mode.
         self.assertIsNone(db.obj)
-        with patch('peewee_kingbase.db_url._probe_sync',
+        with patch('peewee_kingbase.playhouse.kingbase_db_url._probe_sync',
                    return_value='mysql'):
             db._resolve_sync()
         self.assertIs(type(DeferredItem._schema), db.obj.schema_class)
 
     def test_03_failed_probe_does_not_install_a_guessed_dialect(self):
         from peewee_kingbase import KingbaseDatabase, ModeNotResolvedError
-        from peewee_kingbase.db_url import ModeDetectionError
+        from peewee_kingbase.playhouse.kingbase_db_url import ModeDetectionError
         db = KingbaseDatabase('unused')
         class Item(db.Model):
             value = TextField()
-        with patch('peewee_kingbase.db_url._probe_sync',
+        with patch('peewee_kingbase.playhouse.kingbase_db_url._probe_sync',
                    side_effect=ModeDetectionError('unrecognized database_mode')):
             with self.assertRaises(ModeDetectionError):
                 db.connect()
@@ -167,10 +167,10 @@ class PreReviewOffline(CleanSource):
             Item.select().sql()
 
     def test_03_sync_probe_reuses_connection_security_options(self):
-        from peewee_kingbase.db_url import _probe_sync
+        from peewee_kingbase.playhouse.kingbase_db_url import _probe_sync
         raw = Mock()
         raw.cursor.return_value.fetchone.return_value = ('mysql',)
-        with (patch('peewee_kingbase.dialects.base.'
+        with (patch('peewee_kingbase.playhouse.kingbase_base.'
                     '_preload_kingbase_client_libs'),
               patch('ksycopg2.connect', return_value=raw) as connect):
             self.assertEqual(_probe_sync('unused', {
@@ -188,7 +188,7 @@ class PreReviewOffline(CleanSource):
             data = peewee.BlobField()
         field = Item._meta.fields['data']
         self.assertIs(field._constructor, bytearray)
-        with patch('peewee_kingbase.db_url._probe_sync',
+        with patch('peewee_kingbase.playhouse.kingbase_db_url._probe_sync',
                    return_value='mysql'):
             db._resolve_sync()
         self.assertIs(field._constructor, db.obj.get_binary_type())
@@ -248,8 +248,8 @@ class PreReviewOffline(CleanSource):
                     json.dumps(value)
 
     def test_07_async_json_keeps_mode_specific_methods(self):
-        from peewee_kingbase.dialects._oracle_impl import KingbaseOracleJSONMethods
-        from peewee_kingbase.dialects._sqlserver_impl import KingbaseSQLServerJSONMethods
+        from peewee_kingbase.playhouse.dialects.oracle import KingbaseOracleJSONMethods
+        from peewee_kingbase.playhouse.dialects.sqlserver import KingbaseSQLServerJSONMethods
         for mode, methods in (('oracle', KingbaseOracleJSONMethods),
                               ('sqlserver', KingbaseSQLServerJSONMethods)):
             with self.subTest(mode=mode):
@@ -263,13 +263,13 @@ class PreReviewOffline(CleanSource):
             Product._meta.table_name, 'u_code', 'code')
         self.assertIn('archive', sql)
 
-    def test_08_merge_qualifies_schema(self):
+    def test_08_on_conflict_qualifies_schema(self):
         for mode in ('oracle', 'sqlserver'):
             with self.subTest(mode=mode):
                 db = create_database('unused', mode=mode)
                 Product = model_for(db, schema_arg='archive')
-                sql, _ = Product.replace(code='A', title='new').on_conflict(
-                    'REPLACE', conflict_target=[Product.code]).sql()
+                sql, _ = Product.insert(code='A', title='new').on_conflict(
+                    conflict_target=[Product.code], preserve=[Product.title]).sql()
                 self.assertIn('"archive"."kb_pre_review_product"', sql)
 
     def test_09_sqlserver_bulk_explicit_identity_switch(self):
@@ -305,7 +305,7 @@ class PreReviewOffline(CleanSource):
                 self.assertIn(' OFF', sqls[2])
 
     def test_11_pwiz_accepts_peewee_style_connection_flags(self):
-        from peewee_kingbase.playhouse import pwiz
+        from peewee_kingbase import pwiz
         from contextlib import redirect_stdout
         from io import StringIO
 
@@ -406,9 +406,9 @@ class PreReviewOffline(CleanSource):
 
     def test_11_peewee_style_tool_names_are_exported(self):
         from peewee_kingbase import dataset, migrate, reflection
-        from peewee_kingbase.playhouse import dataset as ph_dataset
-        from peewee_kingbase.playhouse import migrate as ph_migrate
-        from peewee_kingbase.playhouse import reflection as ph_reflection
+        from peewee_kingbase import dataset as ph_dataset
+        from peewee_kingbase import migrate as ph_migrate
+        from peewee_kingbase import reflection as ph_reflection
         for module, name in ((dataset, 'DataSet'),
                              (migrate, 'SchemaMigrator'),
                              (reflection, 'Introspector'),
@@ -419,9 +419,9 @@ class PreReviewOffline(CleanSource):
                 self.assertTrue(hasattr(module, name))
 
     def test_11_same_call_dispatches_migration_and_reflection(self):
-        from peewee_kingbase.migrate import SchemaMigrator, migrator_for
-        from peewee_kingbase.reflection import Introspector
-        from peewee_kingbase.playhouse.reflection import (
+        from peewee_kingbase.playhouse.kingbase_migrate import SchemaMigrator, migrator_for
+        from peewee_kingbase.playhouse.kingbase_reflection import Introspector
+        from peewee_kingbase.playhouse.kingbase_reflection import (
             KingbaseMySQLMetadata, KingbaseOracleMetadata,
             KingbaseSQLServerMetadata)
         metadata_by_mode = {
@@ -443,22 +443,22 @@ class PreReviewOffline(CleanSource):
                 self.assertIs(reflector.metadata.database, db)
 
     def test_11_dataset_accepts_database_and_url_forms(self):
-        from peewee_kingbase.dataset import DataSet, KingbaseDataSet
-        from peewee_kingbase.playhouse.dataset import DataSet as PlayhouseDataSet
+        from peewee_kingbase.playhouse.kingbase_dataset import DataSet, KingbaseDataSet
+        from peewee_kingbase.playhouse.kingbase_dataset import DataSet as PlayhouseDataSet
         self.assertIs(DataSet, KingbaseDataSet)
         self.assertIs(DataSet, PlayhouseDataSet)
         for mode in MODES:
             with self.subTest(mode=mode):
                 db = create_database('unused', mode=mode)
                 with (patch.object(db, 'connect'),
-                      patch('peewee_kingbase.playhouse.dataset.'
+                      patch('peewee_kingbase.playhouse.kingbase_dataset.'
                             'KingbaseIntrospector.from_database') as reflect,
-                      patch('peewee_kingbase.playhouse.dataset.migrator_for')):
+                      patch('peewee_kingbase.playhouse.kingbase_dataset.migrator_for')):
                     reflect.return_value.generate_models.return_value = {}
                     self.assertIs(DataSet(db)._database, db)
                     self.assertIs(DataSet(database=db)._database, db)
                     url = 'kingbase://user@localhost/unused?mode=' + mode
-                    with patch('peewee_kingbase.db_url.connect', return_value=db) as factory:
+                    with patch('peewee_kingbase.playhouse.kingbase_db_url.connect', return_value=db) as factory:
                         self.assertIs(DataSet(url)._database, db)
                         self.assertIs(DataSet(url=url)._database, db)
                         factory.assert_called_with(url)
@@ -472,7 +472,7 @@ class PreReviewOffline(CleanSource):
                 raw = Mock()
                 raw.closed = 0
                 raw.cursor.return_value.fetchone.return_value = ('wrong',)
-                target = (ksycopg2 if mode == 'mysql' else db._adapter)
+                target = db._adapter
                 with patch.object(target, 'connect', return_value=raw):
                     with self.assertRaises(ModeMismatchError):
                         db.connect()
@@ -509,78 +509,16 @@ class PreReviewOffline(CleanSource):
                 self.assertEqual(len(db._connections), 0)
                 raw.close.assert_called_once_with()
 
-    def test_14_merge_resolves_model_field_name(self):
-        for mode in ('oracle', 'sqlserver'):
-            with self.subTest(mode=mode):
-                db = create_database('unused', mode=mode)
-                Product = model_for(db, renamed=True)
-                query = Product.replace_many([
-                    {'code': 'A', 'title': 'Thermos'},
-                    {'code': 'B', 'title': 'Teapot'},
-                ]).on_conflict('REPLACE', conflict_target=[Product.code])
-                sql, params = query.sql()
-                self.assertIn('display_name', sql)
-                self.assertIn('Thermos', params)
-                self.assertIn('Teapot', params)
-
-    def test_15_explicit_returning_is_honored_or_rejected(self):
-        for mode in ('oracle', 'sqlserver'):
-            with self.subTest(mode=mode):
-                db = create_database('unused', mode=mode)
-                Product = model_for(db)
-
-                def compile_returning(field):
-                    try:
-                        sql, _ = Product.replace(code='A', title='new').on_conflict(
-                            'REPLACE', conflict_target=[Product.code]).returning(field).sql()
-                    except (ValueError, peewee.ImproperlyConfigured):
-                        return None
-                    return sql
-
-                id_sql = compile_returning(Product.id)
-                title_sql = compile_returning(Product.title)
-                self.assertTrue(id_sql is None or title_sql is None or
-                                id_sql != title_sql)
-
-    def test_15_sqlserver_output_maps_requested_fields(self):
-        db = create_database('unused', mode='sqlserver')
-        Product = model_for(db, renamed=True)
-        for field, column in ((Product.id, 'id'),
-                              (Product.title, 'display_name')):
-            with self.subTest(field=column):
-                sql, _ = Product.replace(code='A', title='new').on_conflict(
-                    'REPLACE', conflict_target=[Product.code]).returning(field).sql()
-                self.assertIn('OUTPUT inserted."%s"' % column, sql)
-        with self.assertRaisesRegex(ValueError, 'target model'):
-            Product.replace(code='A', title='new').on_conflict(
-                'REPLACE', conflict_target=[Product.code]).returning(
-                    peewee.SQL('1')).sql()
-
-    def test_16_replace_many_accepts_one_pass_rows(self):
-        for mode in ('oracle', 'sqlserver'):
-            with self.subTest(mode=mode):
-                db = create_database('unused', mode=mode)
-                Product = model_for(db)
-                rows = [{'code': 'A', 'title': 'one'},
-                        {'code': 'B', 'title': 'two'}]
-
-                def compile_rows(value):
-                    return Product.replace_many(value).on_conflict(
-                        'REPLACE', conflict_target=[Product.code]).sql()
-
-                list_sql, list_params = compile_rows(rows)
-                iter_sql, iter_params = compile_rows(iter(rows))
-                self.assertEqual((list_sql, list_params), (iter_sql, iter_params))
 
 
 class PreReviewAsync(CleanSource, unittest.IsolatedAsyncioTestCase):
     async def test_03_async_failed_probe_keeps_dialect_unresolved(self):
         from peewee_kingbase import AsyncKingbaseDatabase, ModeNotResolvedError
-        from peewee_kingbase.db_url import ModeDetectionError
+        from peewee_kingbase.playhouse.kingbase_db_url import ModeDetectionError
         db = AsyncKingbaseDatabase('unused')
         class Item(db.Model):
             value = TextField()
-        with patch('peewee_kingbase.db_url._probe_async',
+        with patch('peewee_kingbase.playhouse.kingbase_db_url._probe_async',
                    new=AsyncMock(side_effect=ModeDetectionError('unknown'))):
             with self.assertRaises(ModeDetectionError):
                 await db.aconnect()
@@ -636,7 +574,7 @@ class PreReviewAsync(CleanSource, unittest.IsolatedAsyncioTestCase):
             await db._create_pool_async()
 
     async def test_01_implicit_url_probe_forwards_driver_options(self):
-        from peewee_kingbase.db_url import _probe_async
+        from peewee_kingbase.playhouse.kingbase_db_url import _probe_async
         captured = {}
         raw = Mock()
         raw.fetchval = AsyncMock(return_value='mysql')
@@ -657,7 +595,7 @@ class PreReviewAsync(CleanSource, unittest.IsolatedAsyncioTestCase):
         self.assertEqual(captured.get('timeout'), 7)
 
     async def test_01_implicit_probe_rejects_invalid_options_before_connect(self):
-        from peewee_kingbase.db_url import _probe_async
+        from peewee_kingbase.playhouse.kingbase_db_url import _probe_async
         for options, message in (
                 ({'ssl': 'disable', 'direct_tls': True}, 'direct_tls requires ssl'),
                 ({'unknown_driver_option': True}, 'unknown_driver_option'),
@@ -668,7 +606,7 @@ class PreReviewAsync(CleanSource, unittest.IsolatedAsyncioTestCase):
                     await _probe_async('unused', options)
 
     async def test_02_public_execute_checks_bind_count(self):
-        from peewee_kingbase.playhouse.asyncio import _CONNECTION_CLASSES
+        from peewee_kingbase.playhouse.kingbase_async import _CONNECTION_CLASSES
 
         class Statement:
             async def fetch(self, *params):
@@ -689,7 +627,7 @@ class PreReviewAsync(CleanSource, unittest.IsolatedAsyncioTestCase):
                 raw.prepare.assert_not_called()
 
     async def test_02_stream_execute_checks_bind_count(self):
-        from peewee_kingbase.playhouse.asyncio import _CONNECTION_CLASSES
+        from peewee_kingbase.playhouse.kingbase_async import _CONNECTION_CLASSES
         for mode in MODES:
             with self.subTest(mode=mode):
                 raw = Mock()

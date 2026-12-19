@@ -12,13 +12,13 @@ from unittest.mock import Mock, patch
 from peewee import ImproperlyConfigured, SQL, TextField
 
 from peewee_kingbase import AsyncKingbaseDatabase, create_database
-from peewee_kingbase.db_url import _parse, _probe_async, connect
-from peewee_kingbase.dialects._sqlserver_impl import _decode_money
-from peewee_kingbase.dialects.base import KingbasePsycopgAdapter
-from peewee_kingbase.playhouse.dataset import DataSet
-from peewee_kingbase.playhouse.migrate import KingbaseSQLServerMigrator
-from peewee_kingbase.playhouse import pwiz
-from peewee_kingbase.dialects._mode import ModeMismatchError
+from peewee_kingbase.playhouse.kingbase_db_url import _parse, _probe_async, connect
+from peewee_kingbase.playhouse.dialects.sqlserver import _decode_money
+from peewee_kingbase.playhouse.kingbase_base import KingbasePsycopgAdapter
+from peewee_kingbase.playhouse.kingbase_dataset import DataSet
+from peewee_kingbase.playhouse.kingbase_migrate import KingbaseSQLServerMigrator
+from peewee_kingbase import pwiz
+from peewee_kingbase.playhouse.kingbase_base import ModeMismatchError
 
 
 class IssueBoundaries(unittest.TestCase):
@@ -56,7 +56,7 @@ class IssueBoundaries(unittest.TestCase):
             _parse(url, None, False)
 
     def test_missing_sync_probe_driver_is_configuration_error(self):
-        with patch('peewee_kingbase.dialects.base._load_kingbase_driver',
+        with patch('peewee_kingbase.playhouse.kingbase_base._load_kingbase_driver',
                    side_effect=ImproperlyConfigured('missing driver')):
             with self.assertRaises(ImproperlyConfigured):
                 connect('kingbase://user@localhost/unused')
@@ -72,7 +72,7 @@ class IssueBoundaries(unittest.TestCase):
         driver.connect.return_value = conn
         extensions.register_type.side_effect = ValueError('bad codec')
         db = Mock(database='unused', _register_unicode=True, _encoding=None)
-        with patch('peewee_kingbase.dialects.base._load_kingbase_driver',
+        with patch('peewee_kingbase.playhouse.kingbase_base._load_kingbase_driver',
                    return_value=(driver, extensions, extras)):
             with self.assertRaisesRegex(ValueError, 'bad codec'):
                 KingbasePsycopgAdapter().connect(db)
@@ -100,7 +100,7 @@ class IssueBoundaries(unittest.TestCase):
             db = AsyncKingbaseDatabase('unused')
             fake = Mock()
             fake.aconnect = unittest.mock.AsyncMock(return_value=True)
-            with patch('peewee_kingbase.db_url._probe_async',
+            with patch('peewee_kingbase.playhouse.kingbase_db_url._probe_async',
                        new=unittest.mock.AsyncMock(return_value='mysql')) as probe:
                 with patch.object(db, '_activate', return_value=fake) as activate:
                     # Activation normally publishes the concrete object.

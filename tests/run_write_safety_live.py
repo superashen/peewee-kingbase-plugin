@@ -44,8 +44,8 @@ def expression_case(mode):
     try:
         db.connect()
         db.create_tables([Item], safe=False)
-        query = Item.replace(code='expr', note=fn.LOWER('ABC')).on_conflict(
-            action='REPLACE', conflict_target=[Item.code])
+        query = Item.insert(code='expr', note=fn.LOWER('ABC')).on_conflict(
+            conflict_target=[Item.code], preserve=[Item.note])
         cursor = db.execute(query)
         if hasattr(cursor, 'close'):
             cursor.close()
@@ -58,7 +58,7 @@ def expression_case(mode):
             db.close()
 
 
-def unsupported_merge_option_case(mode):
+def rejected_replace_case(mode):
     db = connection(mode)
     table = unique_name()
 
@@ -76,10 +76,7 @@ def unsupported_merge_option_case(mode):
         Item.create(code='one', note='original')
         caught = None
         try:
-            Item.insert(code='one', note='source').on_conflict(
-                action='REPLACE', conflict_target=[Item.code],
-                update={Item.note: 'requested'},
-                conflict_where=(Item.note == 'original')).execute()
+            Item.replace(code='one', note='source').execute()
         except Exception as exc:
             caught = exc
         assert isinstance(caught, ValueError), (
@@ -107,10 +104,10 @@ def identifier_case(mode):
     try:
         db.connect()
         db.create_tables([Item], safe=False)
-        Item.replace(code='a', note='first').on_conflict(
-            action='REPLACE', conflict_target=[Item.code]).execute()
-        Item.replace(code='a', note='second').on_conflict(
-            action='REPLACE', conflict_target=[Item.code]).execute()
+        Item.insert(code='a', note='first').on_conflict(
+            conflict_target=[Item.code], preserve=[Item.note]).execute()
+        Item.insert(code='a', note='second').on_conflict(
+            conflict_target=[Item.code], preserve=[Item.note]).execute()
         assert Item.select().count() == 1
         assert Item.get(Item.code == 'a').note == 'second'
     finally:
@@ -322,8 +319,8 @@ def main():
     cases = []
     for mode in ('oracle', 'sqlserver'):
         cases += [('expression_' + mode, lambda mode=mode: expression_case(mode)),
-                  ('unsupported_merge_' + mode,
-                   lambda mode=mode: unsupported_merge_option_case(mode)),
+                  ('rejected_replace_' + mode,
+                   lambda mode=mode: rejected_replace_case(mode)),
                   ('identifiers_' + mode, lambda mode=mode: identifier_case(mode))]
     cases += [('mysql_replace_key', mysql_replace_key_case),
               ('sqlserver_identity_failure', identity_failure_case),

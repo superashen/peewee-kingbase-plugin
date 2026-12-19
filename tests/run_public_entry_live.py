@@ -54,7 +54,7 @@ def proxy_schema(mode):
             db.close()
 
 
-def merge_result(mode):
+def conflict_result(mode):
     database, options = settings(mode)
     db = create_database(database, mode=mode, **options)
     table = name()
@@ -69,27 +69,18 @@ def merge_result(mode):
     try:
         db.connect()
         Item.create_table(safe=False)
-        single = Item.replace(id=1, value='one').on_conflict(
-            'REPLACE', conflict_target=[Item.id]).execute()
-        if mode == 'sqlserver':
-            assert single == 1, single
-        else:
-            assert isinstance(single, int) and single >= 1, single
-        multi = Item.replace_many([{'id': 1, 'value': 'updated'},
-                                   {'id': 2, 'value': 'two'}]).on_conflict(
-            'REPLACE', conflict_target=[Item.id]).execute()
-        if mode == 'sqlserver':
-            ids = sorted(row[0] for row in multi)
-            assert ids == [1, 2], ids
-        else:
-            assert isinstance(multi, int) and multi >= 2, multi
+        single = Item.insert(id=1, value='one').on_conflict(
+            conflict_target=[Item.id], preserve=[Item.value]).execute()
+        assert single == 1, single
+        Item.insert_many([{'id': 1, 'value': 'updated'},
+                          {'id': 2, 'value': 'two'}]).on_conflict(
+            conflict_target=[Item.id], preserve=[Item.value]).execute()
         assert [(row.id, row.value) for row in Item.select().order_by(Item.id)] == [
             (1, 'updated'), (2, 'two')]
-        if mode == 'sqlserver':
-            rows = list(Item.replace(id=2, value='final').on_conflict(
-                'REPLACE', conflict_target=[Item.id]).returning(
-                Item.id, Item.value).execute())
-            assert len(rows) == 1 and rows[0].value == 'final'
+        rows = list(Item.insert(id=2, value='final').on_conflict(
+            conflict_target=[Item.id], preserve=[Item.value]).returning(
+            Item.id, Item.value).execute())
+        assert len(rows) == 1 and rows[0].id == 2 and rows[0].value == 'final'
     finally:
         try:
             db.drop_tables([Item], safe=True)
@@ -257,7 +248,7 @@ async def main():
     for mode in ('mysql', 'oracle', 'sqlserver'):
         cases.append((mode + ':proxy-schema', lambda m=mode: proxy_schema(m)))
     for mode in ('oracle', 'sqlserver'):
-        cases.append((mode + ':merge-result', lambda m=mode: merge_result(m)))
+        cases.append((mode + ':conflict-result', lambda m=mode: conflict_result(m)))
     cases.append(('sqlserver:datetime', sqlserver_datetime))
     for mode in ('mysql', 'oracle', 'sqlserver'):
         cases.append((mode + ':async-transaction',

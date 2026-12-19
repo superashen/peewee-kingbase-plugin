@@ -14,8 +14,8 @@ import peewee
 from peewee import AutoField, Cast, CharField, ForeignKeyField, TextField
 
 from peewee_kingbase import create_database
-from peewee_kingbase.db_url import ModeDetectionError, aconnect, connect
-from peewee_kingbase.reflection import introspect
+from peewee_kingbase.playhouse.kingbase_db_url import ModeDetectionError, aconnect, connect
+from peewee_kingbase.playhouse.kingbase_reflection import introspect
 from smoke_clean_peewee import settings, url_for
 
 
@@ -62,7 +62,7 @@ def sync_url_negative(mode):
     must_fail(lambda: connect(url_for(database, unreachable)),
               ModeDetectionError)
     # A malformed probe result is rejected instead of selecting a dialect.
-    with mock.patch('peewee_kingbase.db_url._detected',
+    with mock.patch('peewee_kingbase.playhouse.kingbase_db_url._detected',
                     side_effect=ModeDetectionError('unknown mode')):
         must_fail(lambda: connect(url_for(database, options)),
                   ModeDetectionError)
@@ -92,7 +92,7 @@ async def async_url_negative(mode):
     unreachable = dict(options, port=1)
     await must_fail_async(lambda: aconnect(url_for(database, unreachable)),
                           ModeDetectionError)
-    with mock.patch('peewee_kingbase.db_url._detected',
+    with mock.patch('peewee_kingbase.playhouse.kingbase_db_url._detected',
                     side_effect=ModeDetectionError('unknown mode')):
         await must_fail_async(lambda: aconnect(url_for(database, options)),
                               ModeDetectionError)
